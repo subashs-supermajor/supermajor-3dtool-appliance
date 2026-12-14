@@ -216,25 +216,30 @@ export const PreviewInspector: React.FC<PreviewInspectorProps> = ({
     }, 350);
   };
 
-  // Performance (FPS) benchmark. The model turns slowly for a moment so the 3D
-  // view really redraws every frame, and the frame rate is measured from those
-  // frames. Nothing covers the page and nothing blocks it while it runs.
+  // Performance (FPS) benchmark. The camera turns once fully around the model
+  // (exactly 360°, easing in and out) so the 3D view really redraws every
+  // frame, and the frame rate is measured from those frames. It ends on the
+  // view it started from. Nothing covers the page and nothing blocks it.
   const handleRefreshPerformance = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isMeasuringFps) return;
     setIsMeasuringFps(true);
 
     const mv: any = document.querySelector('.well model-viewer');
-    const SAMPLE_MS = 1500;
+    const SAMPLE_MS = 4000; // one full turn
     const prevAutoRotate = mv ? !!mv.autoRotate : false;
-    const prevDelay = mv?.autoRotateDelay;
-    const prevSpeed = mv?.rotationPerSecond;
-    const prevOrbit = mv?.getCameraOrbit?.()?.toString?.();
-    if (mv) {
-      mv.autoRotateDelay = 0;
-      mv.rotationPerSecond = '30deg';
-      mv.autoRotate = true;
-    }
+    const startOrbit = mv?.getCameraOrbit?.();
+    const prevOrbit = startOrbit?.toString?.();
+    if (mv) mv.autoRotate = false;
+
+    const setTurn = (fraction: number) => {
+      if (!mv || !startOrbit) return;
+      const theta = startOrbit.theta + Math.PI * 2 * fraction;
+      mv.cameraOrbit = `${theta}rad ${startOrbit.phi}rad ${startOrbit.radius}m`;
+      mv.jumpCameraToGoal?.();
+    };
+    // Smooth start and stop; full speed in the middle of the turn.
+    const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
     let frameCount = 0;
     let worstFrame = 0;
@@ -245,14 +250,14 @@ export const PreviewInspector: React.FC<PreviewInspectorProps> = ({
       frameCount++;
       worstFrame = Math.max(worstFrame, now - last);
       last = now;
-      if (now - start < SAMPLE_MS) {
+      const t = Math.min(1, (now - start) / SAMPLE_MS);
+      if (t < 1) {
+        setTurn(ease(t));
         requestAnimationFrame(sampleFrames);
         return;
       }
       if (mv) {
         mv.autoRotate = prevAutoRotate;
-        if (prevDelay !== undefined) mv.autoRotateDelay = prevDelay;
-        if (prevSpeed !== undefined) mv.rotationPerSecond = prevSpeed;
         if (prevOrbit) {
           mv.cameraOrbit = prevOrbit;
           mv.jumpCameraToGoal?.();

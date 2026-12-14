@@ -15,12 +15,13 @@ import {
 } from '../../components/icons';
 import { applyModelExplode } from '../../utils/explodeModel';
 import { getScopedHotspots, getHotspotRenderPosition, parseCoordString } from '../../utils/hotspotScope';
+import { hotspotLabel } from '../../utils/hotspotLabel';
 import { getPublicProjectUrl, getPublicPath } from '../../utils/slugify';
 import { useAuth } from '../../context/AuthContext';
 import { publishedUrlVisitsApi } from '../../services/api/publishedUrlVisitsApi';
 import { applyPbrMaterialsToViewer, applyVariantColor, normalizeModelMaterials, resetModelMaterialsToInitial, initialMaterialKey } from '../../utils/materialApply';
 import { ensureVariantSettings, getEffectiveVariantSettings } from '../../utils/variantIsolation';
-import { applyPartVisibility, applyShadowColor } from '../../utils/sceneDisplay';
+import { applyPartVisibility, applyShadowColor, partsNotShown } from '../../utils/sceneDisplay';
 import { applyCustomLightsToScene } from '../../utils/customLights';
 import { resolveAnimTargetObject } from '../../utils/animationEngine';
 import { SHARED_ORBIT_CONFIG, applySharedOrbitControls, beginSmoothGlide, shortestOrbit } from '../../constants/orbitConfig';
@@ -1812,13 +1813,18 @@ export const PublishedModelPage: React.FC = () => {
 
   // Hidden parts and shadow colour, as set in the editor. Re-applied on load
   // because model-viewer rebuilds its scene (and shadow floor) for each file.
-  const hiddenPartsKey = (effectiveSettings.hiddenParts || []).join('\u0000');
+  // Materials deleted in the editor stay out of the published model too.
+  const notShownParts = partsNotShown({
+    hiddenParts: effectiveSettings.hiddenParts,
+    deletedMaterials: activeConfig?.deletedMaterials,
+  });
+  const hiddenPartsKey = notShownParts.join('\u0000');
   const shadowColorHex = sh?.color || effectiveSettings.scene.shadowColor || '#000000';
   useEffect(() => {
     const pmv = pmvRef.current;
     if (!pmv) return;
     const apply = () => {
-      applyPartVisibility(pmv, effectiveSettings.hiddenParts || [], effectiveSettings.scene.visible === false);
+      applyPartVisibility(pmv, notShownParts, effectiveSettings.scene.visible === false);
       applyShadowColor(pmv, shadowColorHex);
     };
     apply();
@@ -2618,12 +2624,12 @@ export const PublishedModelPage: React.FC = () => {
                     e.stopPropagation();
                     setActiveHotspotId(isSelected ? null : h.id);
                   }}
-                  title={isSelected ? 'Click to close info' : `Hotspot #${i + 1}: ${h.label || 'Feature'}`}
+                  title={isSelected ? 'Click to close info' : hotspotLabel(h.label, i)}
                 >
                   {i + 1}
                   {!isSelected && (
                     <span className="hs-preview-pill">
-                      {h.label || `Hotspot #${i + 1}`}
+                      {hotspotLabel(h.label, i)}
                     </span>
                   )}
                 </button>

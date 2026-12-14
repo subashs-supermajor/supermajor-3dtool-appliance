@@ -16,17 +16,20 @@ import {
   BoxIcon,
 } from '../icons';
 import { SAMPLE_MODELS, SampleModelId, sampleModelFile, sampleThumbnails } from '../../utils/sampleModels';
-import { applyModelExplode, getThreeScene } from '../../utils/explodeModel';
-import { highlightMaterialInScene, removeMaterialHighlight, focusCameraOnMaterial } from '../../utils/materialHighlight';
+import { applyModelExplode, assembledModelBox, getThreeScene, materialAtPoint, partAtPoint, reapplyExplodeTilt } from '../../utils/explodeModel';
+import { highlightMaterialInScene, removeMaterialHighlight, focusCameraOnMaterial, focusCameraOnObject } from '../../utils/materialHighlight';
 import { getOrRestoreLiveBlobUrl, isLiveBlobUrl } from '../../services/db/modelStorage';
 import { AiStudioModal } from './tools/AiStudioModal';
 import { applyAnimationEvaluations, resolveAnimTargetObject, queueModelViewerRender, refreshModelViewerShadow, getModelScene, resetModelTransforms } from '../../utils/animationEngine';
 import { CameraSnapshot } from '../../utils/cameraState';
 import { getScopedHotspots } from '../../utils/hotspotScope';
+import { hotspotLabel } from '../../utils/hotspotLabel';
 import { SHARED_ORBIT_CONFIG, applySharedOrbitControls, beginSmoothGlide, shortestOrbit } from '../../constants/orbitConfig';
 import { normalizeModelMaterials, applyPbrMaterialsToViewer, resetModelMaterialsToInitial, initialMaterialKey } from '../../utils/materialApply';
 import { isNonModelMesh } from '../../utils/sceneMeshFilter';
-import { applyShadowColor, applyPartVisibility } from '../../utils/sceneDisplay';
+import { applyShadowColor, applyPartVisibility, partsNotShown } from '../../utils/sceneDisplay';
+import { buildMaterialGroups, MaterialGroup, readableName } from '../../utils/materialGroups';
+import { selectedMaterialNames, extendMaterialSelection } from '../../utils/materialSelection';
 import fixWebmDuration from 'fix-webm-duration';
 import { encodeTurntable, pickTurntableEncoding } from '../../services/animation/turntableEncoder';
 import { SceneDetailedStats } from './right/PreviewInspector';
@@ -65,6 +68,8 @@ const keepGridInsideFarPlane = (mv: any, gridReach: () => number) => {
 };
 import { applyCustomLightsToScene, removeCustomLightsFromScene } from '../../utils/customLights';
 import { ModelViewerLoader, ModelLoadingStage } from '../common/ModelViewerLoader';
+import { FloorStage } from '../common/FloorStage';
+import { findFloorLook } from '../../constants/floorLooks';
 import { createOriginAxisGizmo, OriginAxisGizmoInstance, GizmoAxis } from '../../utils/originAxisGizmo';
 import { snapSize, videoSize, frameInViewport, SNAP_SIZES, type SnapFormat, type SnapRatio, type SnapSize, type VideoFormat, type VideoRatio } from '../../utils/exportSizes';
 
@@ -246,6 +251,8 @@ interface StageProps {
   }) => void;
   onAvailableAnimationsChange: (animations: string[]) => void;
   onAvailableMaterialsChange?: (materials: string[]) => void;
+  /** Model objects and the materials inside each, built when the model loads. */
+  onMaterialGroupsChange?: (groups: MaterialGroup[]) => void;
   onImportFile?: (file: File) => void;
   onDeleteModel?: () => void;
   isPreviewMode?: boolean;
@@ -306,6 +313,7 @@ export const Stage: React.FC<StageProps> = ({
   onModelLoaded,
   onAvailableAnimationsChange,
   onAvailableMaterialsChange,
+  onMaterialGroupsChange,
   onImportFile,
   onDeleteModel,
   screenshotFormat,
@@ -359,6 +367,16 @@ export const Stage: React.FC<StageProps> = ({
     dims: false,
     axis: false,
   });
+
+  // "Show selected material" also hides the hotspot pins until Show All
+  // (or until every part is shown again).
+  const [hotspotsHiddenForSelection, setHotspotsHiddenForSelection] = useState(false);
+  useEffect(() => {
+    if (!(config.hiddenParts || []).length) setHotspotsHiddenForSelection(false);
+  }, [config.hiddenParts]);
+  useEffect(() => {
+    setHotspotsHiddenForSelection(false);
+  }, [model.id]);
 
   const [isPanMode, setIsPanMode] = useState(false);
   const [isPanDragging, setIsPanDragging] = useState(false);
@@ -582,7 +600,7 @@ export const Stage: React.FC<StageProps> = ({
     modelId: model?.id || '',
     src: resolvedSrc,
     materials: config.materials || [],
-    hiddenParts: config.hiddenParts || [],
+    hiddenParts: partsNotShown(config),
     envImage: thumbEnv.img || '',
     exposure: (config.scene?.exposure || DEFAULT_EXPOSURE) * (thumbEnv.ev || 1) * autoExposureScale,
   };
@@ -742,6 +760,7 @@ export const Stage: React.FC<StageProps> = ({
     config.scene,
     config.lights,
     config.hiddenParts,
+    config.deletedMaterials,
   ]);
 
   useEffect(() => {
@@ -1158,7 +1177,8 @@ export const Stage: React.FC<StageProps> = ({
 
   const isModelImported = !!resolvedSrc;
   // The grid stays during pan: pan moves the camera, so model and grid stay put.
-  const isGridVisible = !isPreviewMode && isModelImported && (config.scene.ground !== undefined ? config.scene.ground : overlayToggles.grid);
+  // A floor look is a floor of its own, so the grid is not drawn over it.
+  const isGridVisible = !isPreviewMode && !findFloorLook(config.scene.floorId) && isModelImported && (config.scene.ground !== undefined ? config.scene.ground : overlayToggles.grid);
 
   // Manual drag-to-pan while the Pan tool is active. model-viewer's own built-in
   // pan gesture only triggers on a SECONDARY interaction (right-click-drag, or
@@ -1195,8 +1215,15 @@ export const Stage: React.FC<StageProps> = ({
     const tempBox = new THREE.Box3();
     let found = false;
 
+    // While exploded, the model's own size, not the spread-out parts.
+    const assembled = assembledModelBox(mv);
+    if (assembled) {
+      combinedBox.copy(assembled.world);
+      found = true;
+    }
+
     try {
-      scene.traverse?.((obj: any) => {
+      if (!found) scene.traverse?.((obj: any) => {
         if (obj.isMesh && !isNonModelMesh(obj)) {
           tempBox.setFromObject(obj);
           if (!tempBox.isEmpty() && isFinite(tempBox.min.y) && !isNaN(tempBox.min.y)) {
@@ -1384,7 +1411,11 @@ export const Stage: React.FC<StageProps> = ({
     // holder position right after a reload with a saved camera, which put the
     // grid through the middle of the model.)
     const localBox = new THREE.Box3();
-    if (holder !== scene) {
+    // While exploded the grid stays sized and placed for the assembled model.
+    const assembled = holder !== scene ? assembledModelBox(mv) : null;
+    if (assembled) {
+      localBox.copy(assembled.local);
+    } else if (holder !== scene) {
       const toHolder = new THREE.Matrix4().copy(holder.matrixWorld).invert();
       const rel = new THREE.Matrix4();
       const tmp = new THREE.Box3();
@@ -2418,6 +2449,8 @@ export const Stage: React.FC<StageProps> = ({
       if (typeof mv.jumpCameraToGoal === 'function') {
         mv.jumpCameraToGoal();
       }
+      // A project saved exploded opens looking down on the parts again.
+      reapplyExplodeTilt(mv);
 
       // Fixed default original camera pose
       const defaultSnap: CameraSnapshot = {
@@ -2455,6 +2488,26 @@ export const Stage: React.FC<StageProps> = ({
 
       if (onAvailableMaterialsChange) {
         onAvailableMaterialsChange(matNames);
+      }
+      if (onMaterialGroupsChange) {
+        // Model objects with the materials they use, for the Materials tree.
+        // The scene graph can lag the load event, so try again briefly if empty.
+        const reportGroups = (triesLeft: number) => {
+          if (mvRef.current !== mv) return;
+          let groups: MaterialGroup[] = [];
+          try {
+            groups = buildMaterialGroups(mv, matNames);
+          } catch {
+            groups = [];
+          }
+          if (!groups.length && triesLeft > 0) {
+            window.setTimeout(() => reportGroups(triesLeft - 1), 400);
+            return;
+          }
+          onMaterialGroupsChange(groups);
+        };
+        onMaterialGroupsChange([]);
+        reportGroups(5);
       }
 
       setStats({ mb: model.mb, tris });
@@ -2691,8 +2744,8 @@ export const Stage: React.FC<StageProps> = ({
   const applyVisibility = useCallback(() => {
     const mv = mvRef.current;
     if (!mv) return;
-    applyPartVisibility(mv, config.hiddenParts || [], config.scene?.visible === false);
-  }, [config.hiddenParts, config.scene?.visible]);
+    applyPartVisibility(mv, partsNotShown(config), config.scene?.visible === false);
+  }, [config.hiddenParts, config.deletedMaterials, config.scene?.visible]);
 
   useEffect(() => {
     applyVisibility();
@@ -2730,6 +2783,8 @@ export const Stage: React.FC<StageProps> = ({
   // 1. Move camera smoothly to that material's 3D position
   // 2. Highlight that particular part of the material for 3 seconds (clean surface glow, no borders)
   const lastMaterialSelectionNonceRef = useRef<any>(null);
+  // Set when a click on the model picks a material (and moves the camera to that part).
+  const clickFocusRef = useRef<{ name: string; at: number } | null>(null);
 
   useEffect(() => {
     const mv = mvRef.current;
@@ -2746,6 +2801,16 @@ export const Stage: React.FC<StageProps> = ({
 
     const snap = originalCameraRef.current || (mv as any)?.__originalCameraState;
     const origTarget = snap?.target || (modelPivotRef.current ? `${modelPivotRef.current.x}m ${modelPivotRef.current.y}m ${modelPivotRef.current.z}m` : null);
+
+    // Picked by clicking the part: the camera is already gliding to it. (Not
+    // cleared here: the effect can run twice for one click.)
+    const clicked = clickFocusRef.current;
+    if (clicked && clicked.name === selectedMaterialName && performance.now() - clicked.at < 1500) {
+      highlightMaterialInScene(mv, selectedMaterialName, 1500);
+      return () => {
+        removeMaterialHighlight(mv);
+      };
+    }
 
     // Smoothly and steadily rotate model view to face the material position, then highlight that part upon arrival
     focusCameraOnMaterial(mv, selectedMaterialName, modelPivotRef.current, origTarget, () => {
@@ -4143,6 +4208,8 @@ export const Stage: React.FC<StageProps> = ({
 
   // Right-click Context Menu State & Actions
   const [contextMenuPos, setContextMenuPos] = useState<{ x: number; y: number } | null>(null);
+  // The hotspot marker the menu was opened on, if any.
+  const [menuHotspotId, setMenuHotspotId] = useState<string | null>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const [isModelHidden, setIsModelHidden] = useState(false);
   const rightClickStartPos = useRef<{ x: number; y: number } | null>(null);
@@ -4172,6 +4239,10 @@ export const Stage: React.FC<StageProps> = ({
   const handleContextMenu = useCallback((e: React.MouseEvent | MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+
+    // Right-clicked on a hotspot marker: the menu offers to delete that hotspot.
+    const marker = (e.target as Element | null)?.closest?.('[slot^="hotspot-"]');
+    setMenuHotspotId(marker ? marker.getAttribute('slot')!.slice('hotspot-'.length) : null);
 
     // Right button still held: decide on release.
     if (rightDragRef.current) {
@@ -4210,6 +4281,8 @@ export const Stage: React.FC<StageProps> = ({
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (!contextMenuPos) return;
         setContextMenuPos(null);
+        // The menu has no model Delete while hotspot settings are open.
+        if (selectedTarget.t === 'hotspot') return;
         handleDeleteModel();
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'h' || e.key === 'H')) {
         e.preventDefault();
@@ -4228,7 +4301,7 @@ export const Stage: React.FC<StageProps> = ({
       window.removeEventListener('mousedown', handleOutsideClick);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [contextMenuPos, handleDeleteModel, handleResetCamera, isModelHidden]);
+  }, [contextMenuPos, handleDeleteModel, handleResetCamera, isModelHidden, selectedTarget.t]);
 
   useEffect(() => {
     const well = wellRef.current;
@@ -4257,36 +4330,115 @@ export const Stage: React.FC<StageProps> = ({
     };
   }, [handleContextMenu]);
 
+  // Materials selected in the list or on the model (one, or several with Ctrl/Shift).
+  const selectedMaterialsForMenu = selectedMaterialNames(selectedTarget).filter(
+    (n) => n && n !== 'Default' && n !== 'Default Material'
+  );
+
+  // The hotspot the menu can delete: the marker right-clicked, else the hotspot
+  // whose settings are open.
+  const menuHotspotIndex = config.hotspots.findIndex(
+    (h) => h.id === (menuHotspotId || (selectedTarget.t === 'hotspot' ? selectedTarget.id : ''))
+  );
+  const menuHotspot = menuHotspotIndex >= 0 ? config.hotspots[menuHotspotIndex] : null;
+  const menuHotspotName = menuHotspot
+    ? hotspotLabel(
+        menuHotspot.label,
+        getScopedHotspots(config, model.id, { includeHidden: true }).findIndex((h) => h.id === menuHotspot.id)
+      )
+    : '';
+
   const contextMenuItems = [
-    {
-      label: 'Delete',
-      shortcut: 'Delete',
-      danger: true,
-      action: () => {
-        handleDeleteModel();
-      },
-    },
+    ...(menuHotspot
+      ? [
+          {
+            label: 'Delete hotspot',
+            danger: true,
+            action: () => {
+              if (!window.confirm(`Delete ${menuHotspotName}?`)) return;
+              onUpdateConfig((c) => ({
+                ...c,
+                hotspots: c.hotspots.filter((h) => h.id !== menuHotspot.id),
+              }));
+              if (selectedTarget.t === 'hotspot') {
+                // Stay in hotspot settings: on the next hotspot, or the empty settings.
+                const next = getScopedHotspots(config, model.id, { includeHidden: true }).find(
+                  (h) => h.id !== menuHotspot.id
+                );
+                onSelectTarget({ t: 'hotspot', id: next ? next.id : 'new' });
+              }
+              showToast('Hotspot deleted');
+            },
+          },
+        ]
+      : []),
+    // Deleting the model is not offered while hotspot settings are open.
+    ...(selectedTarget.t !== 'hotspot'
+      ? [
+          {
+            label: 'Delete',
+            shortcut: 'Delete',
+            danger: true,
+            action: () => {
+              handleDeleteModel();
+            },
+          },
+        ]
+      : []),
     { type: 'separator' as const },
-    {
-      label: 'Hide',
-      shortcut: 'Ctrl + Shift + H',
-      action: () => {
-        setIsModelHidden(true);
-        showToast('Model hidden');
-      },
-    },
-    {
-      label: 'Show All',
-      action: () => {
-        setIsModelHidden(false);
-        onUpdateConfig((c) => ({
-          ...c,
-          hiddenParts: [],
-          scene: { ...c.scene, visible: true },
-        }));
-        showToast('All objects visible');
-      },
-    },
+    ...(selectedMaterialsForMenu.length > 0
+      ? [
+          {
+            label: selectedMaterialsForMenu.length > 1 ? 'Show selected materials' : 'Show selected material',
+            action: () => {
+              // Hide every other material; Show All brings the whole model back.
+              const keep = new Set(selectedMaterialsForMenu);
+              const allMaterials = Array.from(
+                new Set([...availableMaterials, ...(config.materials || []).map((m) => m.name)])
+              );
+              const others = allMaterials.filter((n) => n && !keep.has(n));
+              setIsModelHidden(false);
+              setHotspotsHiddenForSelection(true);
+              onUpdateConfig((c) => ({
+                ...c,
+                hiddenParts: others,
+                scene: { ...c.scene, visible: true },
+              }));
+              showToast(
+                selectedMaterialsForMenu.length > 1
+                  ? `Showing ${selectedMaterialsForMenu.length} selected materials`
+                  : `Showing ${selectedMaterialsForMenu[0]} only`
+              );
+            },
+          },
+        ]
+      : []),
+    // Hide, Show All and Reset material are not offered while hotspot settings are open.
+    ...(selectedTarget.t !== 'hotspot'
+      ? [
+          {
+            label: 'Hide',
+            shortcut: 'Ctrl + Shift + H',
+            action: () => {
+              setIsModelHidden(true);
+              showToast('Model hidden');
+            },
+          },
+          {
+            label: 'Show All',
+            action: () => {
+              setIsModelHidden(false);
+              setHotspotsHiddenForSelection(false);
+              onUpdateConfig((c) => ({
+                ...c,
+                hiddenParts: [],
+                scene: { ...c.scene, visible: true },
+              }));
+              showToast('All objects visible');
+            },
+          },
+        ]
+      : []),
     {
       label: 'Fit view',
       shortcut: 'A',
@@ -4295,22 +4447,26 @@ export const Stage: React.FC<StageProps> = ({
         showToast('Fit to view');
       },
     },
-    { type: 'separator' as const },
-    {
-      label: 'Reset material',
-      action: () => {
-        try {
-          if (mvRef.current) resetModelMaterialsToInitial(mvRef.current);
-          onUpdateConfig((c) => ({
-            ...c,
-            activeMaterial: undefined,
-            materials: [],
-            materialSettings: [],
-          }));
-          showToast('Materials reset');
-        } catch {}
-      },
-    },
+    ...(selectedTarget.t !== 'hotspot'
+      ? [
+          { type: 'separator' as const },
+          {
+            label: 'Reset material',
+            action: () => {
+              try {
+                if (mvRef.current) resetModelMaterialsToInitial(mvRef.current);
+                onUpdateConfig((c) => ({
+                  ...c,
+                  activeMaterial: undefined,
+                  materials: [],
+                  materialSettings: [],
+                }));
+                showToast('Materials reset');
+              } catch {}
+            },
+          },
+        ]
+      : []),
   ];
 
   const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -4342,7 +4498,7 @@ export const Stage: React.FC<StageProps> = ({
         modelId: model.id,
         position: hit.position,
         normal: hit.normal,
-        label: `Hotspot #${config.hotspots.length + 1}`,
+        label: `Hotspot ${config.hotspots.length + 1}`,
       };
 
       onHotspotCreated(newHotspot);
@@ -4353,11 +4509,38 @@ export const Stage: React.FC<StageProps> = ({
     // A placed hotspot is locked in position: clicking the model never moves it.
     // To change a position, delete the hotspot and place a new one.
 
+    // In hotspot settings a click on the model does not switch to material settings.
+    if (selectedTarget.t === 'hotspot') return;
+
     // Direct mesh surface clicked -> select / toggle material
     if (!isPanMode && typeof mv.materialFromPoint === 'function') {
       try {
-        const mat = mv.materialFromPoint(e.clientX, e.clientY);
+        const mat = materialAtPoint(mv, e.clientX, e.clientY);
         if (mat && mat.name) {
+          // A locked material can't be picked on the model until it is unlocked.
+          if ((config.lockedMaterials || []).includes(mat.name)) {
+            showToast(`${readableName(mat.name)} is locked. Unlock it in the Materials list to select it.`);
+            return;
+          }
+          // Glide the camera to the part that was clicked; the selection below
+          // then highlights it without moving the camera again.
+          const part = partAtPoint(mv, e.clientX, e.clientY);
+          if (part) {
+            clickFocusRef.current = { name: mat.name, at: performance.now() };
+            focusCameraOnObject(mv, part);
+          }
+          // Ctrl/Cmd/Shift-click adds the part's material to the selection (or removes it).
+          if ((e.ctrlKey || e.metaKey || e.shiftKey) && selectedTarget.t === 'material' && selectedTarget.id) {
+            const next = extendMaterialSelection(selectedTarget, mat.name, 'toggle', availableMaterials);
+            if (next) {
+              onSelectTarget(next);
+              onUpdateConfig((c) => ({ ...c, activeMaterial: (next as any).id }));
+            } else {
+              onSelectTarget({ t: 'scene' });
+              onUpdateConfig((c) => ({ ...c, activeMaterial: undefined }));
+            }
+            return;
+          }
           const isCurrentlyActive =
             (selectedTarget.t === 'material' || selectedTarget.t === 'part') &&
             (selectedTarget.id === mat.name || config.activeMaterial === mat.name);
@@ -4383,7 +4566,8 @@ export const Stage: React.FC<StageProps> = ({
 
   const handleStageDoubleClick = (e: React.MouseEvent) => {
     // Double-clicking on stage or model turns off material selection
-    if (!isPlacingHotspot && !isPanMode) {
+    // (not in hotspot settings, which stay open).
+    if (!isPlacingHotspot && !isPanMode && selectedTarget.t !== 'hotspot') {
       onSelectTarget({ t: 'scene' });
       onUpdateConfig((c) => ({ ...c, activeMaterial: undefined }));
     }
@@ -4938,7 +5122,10 @@ export const Stage: React.FC<StageProps> = ({
   // its own colours, so a light gradient gets dark icons whatever mode was
   // left over from an earlier background.
   const isGradientBg = /gradient\(/.test(config.scene.bg || '');
-  const wellIsDark = isGradientBg ? isGradientDark(config.scene.bg || '') : config.scene.mode === 'dark';
+  const floorLook = findFloorLook(config.scene.floorId);
+  const wellIsDark = floorLook
+    ? floorLook.dark
+    : isGradientBg ? isGradientDark(config.scene.bg || '') : config.scene.mode === 'dark';
 
   return (
     <div className="stage">
@@ -4993,6 +5180,7 @@ export const Stage: React.FC<StageProps> = ({
           }
         }}
       >
+        {resolvedSrc && <FloorStage lookId={config.scene.floorId} viewerId="mv" />}
         {!resolvedSrc && (
           <div className={`stage-empty ${isFileDragOver ? 'is-drag' : ''}`}>
             {/* A floor and soft light so the empty view reads as a 3D stage. */}
@@ -5269,6 +5457,7 @@ export const Stage: React.FC<StageProps> = ({
           <div slot="progress-bar" hidden />
           {/* Dynamic 3D Hotspot Pins & Interactive Onclick Info (scoped to active variant) */}
           {(() => {
+            if (hotspotsHiddenForSelection) return null;
             const visibleHotspots = getScopedHotspots(config, model.id, { includeHidden: false });
 
             return visibleHotspots.map((h, i) => {
@@ -5295,12 +5484,12 @@ export const Stage: React.FC<StageProps> = ({
                       onSelectTarget({ t: 'hotspot', id: h.id });
                     }
                   }}
-                  title={isSelected ? 'Click to close info' : `Hotspot #${i + 1}: ${h.label || 'Feature'}`}
+                  title={isSelected ? 'Click to close info' : hotspotLabel(h.label, i)}
                 >
                   {i + 1}
                   {!isSelected && (
                     <span className="hs-preview-pill">
-                      {h.label || `Hotspot #${i + 1}`}
+                      {hotspotLabel(h.label, i)}
                     </span>
                   )}
                 </button>
@@ -5343,7 +5532,7 @@ export const Stage: React.FC<StageProps> = ({
                           fontFamily: "'Inter', sans-serif",
                         }}
                       >
-                        {h.label || `Hotspot #${i + 1}`}
+                        {hotspotLabel(h.label, i)}
                       </span>
                       <button
                         type="button"

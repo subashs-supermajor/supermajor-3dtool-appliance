@@ -9,10 +9,16 @@ import { EditableSliderValue } from '../../common/EditableSliderValue';
 import { ColorPickerPanel } from '../../common/ColorPickerPanel';
 import { applyCameraSnapshot } from '../../../utils/cameraState';
 import { isHexDark, isGradientDark, getColorName } from '../../../utils/color';
+import { isOptionLoaded, markOptionLoaded } from '../../../utils/loadedOptions';
 
-// Remembers background swatches already loaded in this session so subsequent switches are instant.
-const loadedBgSwatches = new Set<string>();
+// Backgrounds this user has already applied switch instantly (kept per user,
+// across reloads); a new one shows the loading ring first.
+const loadedBgSwatches = {
+  has: (key: string) => isOptionLoaded('bg', key),
+  add: (key: string) => markOptionLoaded('bg', key),
+};
 
+import { FloorLookPicker } from './FloorLookPicker';
 interface SceneInspectorProps {
   config: SceneConfig;
   onUpdateConfig: (updater: (prev: SceneConfig) => SceneConfig) => void;
@@ -245,18 +251,18 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
     if (mode === 'Transparent') {
       onUpdateConfig((c) => ({
         ...c,
-        scene: { ...c.scene, bg: 'transparent', bgType: 'transparent', mode: 'light' },
+        scene: { ...c.scene, floorId: undefined, bg: 'transparent', bgType: 'transparent', mode: 'light' },
       }));
     } else if (mode === 'Environment') {
       onUpdateConfig((c) => ({
         ...c,
-        scene: { ...c.scene, bg: 'environment', bgType: 'environment', mode: 'light' },
+        scene: { ...c.scene, floorId: undefined, bg: 'environment', bgType: 'environment', mode: 'light' },
       }));
     } else if (mode === 'Solid') {
       const solidColor = (/^#[0-9a-fA-F]{3,6}$/.test(s.bg || '') && s.bg !== '#EDEDED') ? s.bg : '#FFFFFF';
       onUpdateConfig((c) => ({
         ...c,
-        scene: { ...c.scene, bg: solidColor, bgType: 'solid', mode: isHexDark(solidColor) ? 'dark' : 'light' },
+        scene: { ...c.scene, floorId: undefined, bg: solidColor, bgType: 'solid', mode: isHexDark(solidColor) ? 'dark' : 'light' },
       }));
     } else if (mode === 'Linear') {
       const linearBg = s.bg?.startsWith('linear-gradient')
@@ -266,7 +272,7 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
           : backdropGradients[0]);
       onUpdateConfig((c) => ({
         ...c,
-        scene: { ...c.scene, bg: linearBg, bgType: 'linear', mode: isGradientDark(linearBg) ? 'dark' : 'light' },
+        scene: { ...c.scene, floorId: undefined, bg: linearBg, bgType: 'linear', mode: isGradientDark(linearBg) ? 'dark' : 'light' },
       }));
     } else if (mode === 'Radial') {
       const radialBg = s.bg?.startsWith('radial-gradient')
@@ -276,7 +282,7 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
           : backdropGradients[0].replace('linear-gradient(135deg,', 'radial-gradient(circle at center,'));
       onUpdateConfig((c) => ({
         ...c,
-        scene: { ...c.scene, bg: radialBg, bgType: 'radial', mode: isGradientDark(radialBg) ? 'dark' : 'light' },
+        scene: { ...c.scene, floorId: undefined, bg: radialBg, bgType: 'radial', mode: isGradientDark(radialBg) ? 'dark' : 'light' },
       }));
     }
   };
@@ -321,7 +327,7 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
           <button
             ref={bgBtnRef}
             className="prow"
-            style={{ borderBottom: '1px solid var(--line, #e2e0db)', padding: '10px 0' }}
+            style={{ borderBottom: 'none', padding: '10px 0' }}
             onClick={() => setFlyoutType('bg')}
           >
             <span className="nm">Background</span>
@@ -343,6 +349,11 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
               <ChevronRightIcon size={13} />
             </span>
           </button>
+
+          <FloorLookPicker
+          value={s.floorId}
+          onChange={(floorId) => onUpdateConfig((c) => ({ ...c, scene: { ...c.scene, floorId } }))}
+        />
 
         </div>
 
@@ -1175,7 +1186,7 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
             onChange={(hex) =>
               onUpdateConfig((c) => ({
                 ...c,
-                scene: { ...c.scene, bg: hex, bgType: 'solid', mode: isHexDark(hex) ? 'dark' : 'light' },
+                scene: { ...c.scene, floorId: undefined, bg: hex, bgType: 'solid', mode: isHexDark(hex) ? 'dark' : 'light' },
               }))
             }
           />

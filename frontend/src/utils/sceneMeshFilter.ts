@@ -28,6 +28,8 @@
 export const isNonModelMesh = (object: any): boolean => {
   if (!object) return false;
   if ((object as any).__isMaterialHighlight || (object as any).__isLightHelper) return true;
+  // Explode pieces stand in for their original mesh; tools act on the original.
+  if ((object as any).__explodePieceOf) return true;
   if (
     object.name === '__material_highlight__' ||
     object.name === '__supermajor_3d_grid__' ||

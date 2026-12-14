@@ -6,6 +6,16 @@ const HIGHLIGHT_TAG = '__material_highlight__';
 let activeHighlightRaf: number | null = null;
 let activeHighlightTimeout: any = null;
 let activeOrbitRaf: number | null = null;
+// The glide to a clicked part. Kept apart from activeOrbitRaf: clearing a highlight cancels that one.
+let activeFocusRaf: number | null = null;
+
+/** Stops any camera move in progress (orbit to a material, glide to a part). */
+function stopCameraMoves() {
+  if (activeOrbitRaf !== null) cancelAnimationFrame(activeOrbitRaf);
+  if (activeFocusRaf !== null) cancelAnimationFrame(activeFocusRaf);
+  activeOrbitRaf = null;
+  activeFocusRaf = null;
+}
 const originalMaterialEmissives = new Map<any, { color: THREE.Color; intensity: number }>();
 
 function triggerViewerRender(modelViewer: any) {
@@ -380,10 +390,7 @@ function animateCameraOrbit(
   targetRadius: number,
   onComplete?: () => void
 ) {
-  if (activeOrbitRaf !== null) {
-    cancelAnimationFrame(activeOrbitRaf);
-    activeOrbitRaf = null;
-  }
+  stopCameraMoves();
 
   const curOrbit = modelViewer.getCameraOrbit?.();
   if (!curOrbit) {
@@ -439,6 +446,80 @@ function animateCameraOrbit(
   };
 
   activeOrbitRaf = requestAnimationFrame(step);
+}
+
+/**
+ * Glides the camera to a clicked part: the point it turns around moves to the
+ * part's middle and it comes in close enough to fill the view with that part,
+ * keeping the current viewing angle. Eases in and out over about a second.
+ */
+export function focusCameraOnObject(modelViewer: any, object: any, onComplete?: () => void) {
+  stopCameraMoves();
+  const scene = getThreeScene(modelViewer);
+  const orbit = modelViewer?.getCameraOrbit?.();
+  const start = modelViewer?.getCameraTarget?.();
+  if (!scene || !object || !orbit || !start) {
+    onComplete?.();
+    return;
+  }
+
+  object.updateWorldMatrix?.(true, false);
+  const geo = object.geometry;
+  if (geo && !geo.boundingBox) geo.computeBoundingBox?.();
+  const box = geo?.boundingBox
+    ? new THREE.Box3().copy(geo.boundingBox).applyMatrix4(new THREE.Matrix4().copy(object.matrixWorld))
+    : new THREE.Box3().setFromObject(object);
+  if (box.isEmpty() || !Number.isFinite(box.min.x)) {
+    onComplete?.();
+    return;
+  }
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  // Camera targets are in the model group's space (model-viewer moves that group).
+  const holder = scene.target && typeof scene.target.worldToLocal === 'function' ? scene.target : scene;
+  const end = holder.worldToLocal(sphere.center.clone());
+
+  // Not closer than a small share of the model, so a screw doesn't fill the screen.
+  const dims = modelViewer.getDimensions?.();
+  const modelSize = dims ? Math.max(dims.x, dims.y, dims.z) : sphere.radius * 4;
+  const r = Math.max(sphere.radius, modelSize * 0.08);
+  const fov = ((modelViewer.getFieldOfView?.() || 30) * Math.PI) / 180;
+  const endRadius = (r / Math.sin(fov / 2)) * 1.2;
+  const startRadius = orbit.radius || endRadius;
+
+  const durationMs = 900;
+  const t0 = performance.now();
+  const ease = (t: number) => -(Math.cos(Math.PI * t) - 1) / 2;
+  // The user grabbing or zooming the camera mid-glide takes over. (Not
+  // camera-change: the click that started this reports as user interaction.)
+  let stopped = false;
+  const onUser = () => {
+    stopped = true;
+    modelViewer.removeEventListener('pointerdown', onUser);
+    modelViewer.removeEventListener('wheel', onUser);
+  };
+  modelViewer.addEventListener('pointerdown', onUser);
+  modelViewer.addEventListener('wheel', onUser, { passive: true });
+  const step = (now: number) => {
+    if (stopped) {
+      activeFocusRaf = null;
+      return;
+    }
+    const k = ease(Math.min((now - t0) / durationMs, 1));
+    const x = start.x + (end.x - start.x) * k;
+    const y = start.y + (end.y - start.y) * k;
+    const z = start.z + (end.z - start.z) * k;
+    modelViewer.cameraTarget = `${x}m ${y}m ${z}m`;
+    modelViewer.cameraOrbit = `${orbit.theta}rad ${orbit.phi}rad ${startRadius + (endRadius - startRadius) * k}m`;
+    if (k < 1) {
+      activeFocusRaf = requestAnimationFrame(step);
+    } else {
+      activeFocusRaf = null;
+      modelViewer.removeEventListener('pointerdown', onUser);
+      modelViewer.removeEventListener('wheel', onUser);
+      onComplete?.();
+    }
+  };
+  activeFocusRaf = requestAnimationFrame(step);
 }
 
 /**

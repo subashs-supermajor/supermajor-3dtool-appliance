@@ -12,13 +12,13 @@ import {
   mergeNewerProjects,
 } from '../services/db/projectList';
 import { db } from '../services/db/database';
-import { workspaceSettingsApi, PLATFORM_SPEC_ID } from '../services/api/workspaceSettingsApi';
+import { workspaceSettingsApi, PLATFORM_SPEC_ID, DEFAULT_STUDIO_NAME } from '../services/api/workspaceSettingsApi';
 import { modelFileKeys, ensureModelFiles } from '../services/db/recycleFiles';
 import { createDefaultVectaryClip } from '../utils/defaultAnimationClip';
 import { deepClone, ensureVariantSettings, cloneDefaultVariantSettings } from '../utils/variantIsolation';
 import { isProjectLive } from '../utils/publishState';
 import { compactVersionHistory } from '../utils/versionSnapshot';
-import { DEFAULT_EXPOSURE } from '../utils/sceneDefaults';
+import { DEFAULT_EXPOSURE, inferCategoryFromModelName } from '../utils/sceneDefaults';
 import { UnsupportedFormatModal } from '../components/modals/UnsupportedFormatModal';
 
 export const GLTF_MODELS_BASE = 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/';
@@ -217,6 +217,8 @@ export function getDefaultSceneConfig(modelSrc?: string, modelName?: string, mb?
     limits: 'free' as const,
     autoRotate: false,
     ground: !!modelSrc,
+    // No contact shadow until a model is imported (importing turns it on).
+    shadow: !!modelSrc,
     explode: 0,
   };
   const defaultLights: LightItem[] = [
@@ -334,7 +336,13 @@ interface StoreContextType {
   activity: ActivityItem[];
   budgets: Record<string, number>;
   maxUploadMb: number;
+  /** The size limit for this account's uploads: the admins' setting, or 0 (none) for admins themselves. */
+  uploadLimitMb: number;
   setMaxUploadMb: (mb: number) => void;
+  /** The studio name every account shows; set by admins (also available as org.name). */
+  studioName: string;
+  /** Shows a new studio name on this account straight away (the Settings page saves it for everyone). */
+  setStudioName: (name: string) => void;
   teamMembers: TeamMember[];
   inviteTeamMember: (name: string, email: string, role: string) => void;
   removeTeamMember: (id: string) => void;
@@ -354,7 +362,7 @@ interface StoreContextType {
   addBudget: (cat: string, limit: number) => void;
   createProject: (name?: string, desc?: string, cat?: string, src?: string, mb?: number) => { projectId: string; modelId: string };
   renameProject: (projectId: string, newName: string) => void;
-  updateProjectCategory: (projectId: string, cat: string) => void;
+  updateProjectCategory: (projectId: string, cat: string, silent?: boolean) => void;
   deleteProject: (projectId: string) => void;
   deleteProjects: (projectIds: string[]) => void;
   recycleBin: RecycleBinEntry[];
@@ -525,7 +533,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_UPLOAD_MB;
   };
   const [budgets, setBudgets] = useState<Record<string, number>>(readSavedBudgets);
+
+  // Backfill missing category on existing projects that already contain a model.
+  useEffect(() => {
+    const budgetKeys = Object.keys(budgets);
+    setProjects((prev) => {
+      if (!prev || prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((p) => {
+        if (p.cat && p.cat.trim() !== '') return p;
+        const primaryModel = (p.models || []).find(
+          (m) => m.src || (m.name && m.name !== 'Untitled' && m.name !== 'Untitled Model')
+        );
+        if (!primaryModel) return p;
+        const inferred = inferCategoryFromModelName(primaryModel.name || p.name, budgetKeys);
+        if (!inferred) return p;
+        changed = true;
+        return { ...p, cat: inferred };
+      });
+      return changed ? next : prev;
+    });
+  }, [projects, budgets]);
   const [maxUploadMb, setMaxUploadMbState] = useState<number>(readSavedMaxUpload);
+  // Admins set the limit for everybody else and aren't held to it themselves.
+  const isAdminAccount = currentUser?.roleType === 'ADMIN' || currentUser?.roleType === 'SUPER_ADMIN';
+  const uploadLimitMb = isAdminAccount ? 0 : maxUploadMb;
   const setMaxUploadMb = (mb: number) => {
     if (!Number.isFinite(mb) || mb <= 0) return;
     setMaxUploadMbState(mb);
@@ -533,6 +565,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       localStorage.setItem(prefix + 'max_upload_mb', String(mb));
     } catch { }
   };
+
+  // One studio name for every account, set by admins and kept with the 3D Spec Rules.
+  const STUDIO_NAME_KEY = 'sm_studio_name';
+  const [studioName, setStudioNameState] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STUDIO_NAME_KEY)?.trim() || DEFAULT_STUDIO_NAME;
+    } catch {
+      return DEFAULT_STUDIO_NAME;
+    }
+  });
+  const setStudioName = useCallback((name: string) => {
+    const clean = name.trim().slice(0, 60);
+    if (!clean) return;
+    setStudioNameState(clean);
+    try {
+      localStorage.setItem(STUDIO_NAME_KEY, clean);
+    } catch { }
+  }, []);
 
   useEffect(() => {
     setBudgets(readSavedBudgets());
@@ -558,6 +608,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               localStorage.setItem(prefix + 'max_upload_mb', String(s.maxFileSize));
             } catch { }
           }
+          if (s.studioName && s.studioName.trim()) setStudioName(s.studioName);
         })
         .catch(() => { });
     };
@@ -573,16 +624,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const retryPending = window.setInterval(() => {
       void workspaceSettingsApi.flushPending(PLATFORM_SPEC_ID);
     }, 15000);
-    // The workspace name stays per account.
-    workspaceSettingsApi
-      .getSettings(userKey)
-      .then((s) => {
-        if (cancelled || !s) return;
-        if (s.workspaceName && s.workspaceName.trim()) {
-          setOrg(prev => (prev.name === s.workspaceName ? prev : { ...prev, name: s.workspaceName }));
-        }
-      })
-      .catch(() => { });
     return () => {
       cancelled = true;
       window.removeEventListener('focus', loadSpecRules);
@@ -1082,7 +1123,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     initialModelCfg.scene = {
       ...initialModelCfg.scene,
       ground: !!modelSrc,
-      shadow: true,
+      // Off in an empty project; importing the first model turns it on.
+      shadow: !!modelSrc,
       shadowIntensity: 1,
       limits: 'free',
     };
@@ -1153,12 +1195,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast('Project renamed');
   };
 
-  const updateProjectCategory = (projectId: string, cat: string) => {
+  const updateProjectCategory = (projectId: string, cat: string, silent = false) => {
     const now = new Date().toISOString();
     setProjects(prev =>
       (prev || []).map(p => (p.id === projectId ? { ...p, cat, updatedAt: now } : p))
     );
-    showToast(`Category updated to ${cat}`);
+    if (!silent) {
+      showToast(`Category updated to ${cat}`);
+    }
   };
 
   const setProjectShareToWeb = (projectId: string, enabled: boolean) => {
@@ -2159,6 +2203,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             status: 'published',
             publishStatus: meta.publishStatus || 'published',
             published: true,
+            // Publishing puts the project on the web (the live link shows from now).
+            shareToWeb: true,
             publishedAt: p.publishedAt || meta.publishedAt || now,
             updatedAt: meta.updatedAt || now,
             publishedVersion: meta.version,
@@ -2258,7 +2304,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // Create persistent invitation record
     db.createInvitation({
-      workspaceName: org.name,
+      workspaceName: studioName,
       workspaceOwnerKey: userKey,
       inviterId: currentUser?.id || 'usr_current',
       inviterName: userDisplayName,
@@ -2283,7 +2329,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Dispatch native notification if allowed
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       try {
-        new Notification(`Super Major Workspace: ${org.name}`, {
+        new Notification(`Super Major Workspace: ${studioName}`, {
           body: `Invitation sent to ${trimmedName} (${trimmedRole}). Awaiting acceptance.`,
           icon: '/fav-icon.webp',
         });
@@ -2322,7 +2368,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setNotificationsEnabled(isGranted);
         localStorage.setItem('sm_notifications_allowed', isGranted ? 'true' : 'false');
         if (isGranted) {
-          showToast(`🔔 Workspace notifications enabled for ${org.name}`);
+          showToast(`🔔 Workspace notifications enabled for ${studioName}`);
         }
         return isGranted;
       }
@@ -2333,14 +2379,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return false;
   };
 
+  // Everywhere the app shows org.name it shows the admins' studio name.
+  const orgView = useMemo(() => (org.name === studioName ? org : { ...org, name: studioName }), [org, studioName]);
+
   const storeValue = useMemo(() => ({
-    org,
+    org: orgView,
     setOrg,
+    studioName,
+    setStudioName,
     projects,
     archived,
     activity,
     budgets,
     maxUploadMb,
+    uploadLimitMb,
     setMaxUploadMb,
     teamMembers,
     inviteTeamMember,
@@ -2389,12 +2441,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setProjectPrivateRestrict,
     setProjectViewerModes,
   }), [
-    org,
+    orgView,
+    studioName,
+    setStudioName,
     projects,
     archived,
     activity,
     budgets,
     maxUploadMb,
+    uploadLimitMb,
     setMaxUploadMb,
     teamMembers,
     inviteTeamMember,

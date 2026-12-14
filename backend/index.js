@@ -103,6 +103,8 @@ async function saveSharedSpecRules(settings) {
     const next = { ...current, updatedAt: savedAt };
     if (settings.budgets && typeof settings.budgets === 'object') next.budgets = { ...(current.budgets || {}), ...settings.budgets };
     if (Number(settings.maxFileSize) > 0) next.maxFileSize = Number(settings.maxFileSize);
+    // The studio name admins set for everybody.
+    if (typeof settings.studioName === 'string' && settings.studioName.trim()) next.studioName = settings.studioName.trim().slice(0, 60);
     await putObject(SPEC_RULES_KEY, JSON.stringify(next), 'application/json', 'no-cache');
     return true;
   } catch (err) {

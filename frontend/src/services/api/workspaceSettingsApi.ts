@@ -30,12 +30,16 @@ export const PLATFORM_SPEC_ID = 'platform';
 // read through its public address, so every account on every device (with or
 // without the publish server) gets the same rules.
 const SPEC_RULES_KEY = 'projects/spec-rules.json';
-type SpecRules = Pick<Partial<WorkspaceSettingsRecord>, 'budgets' | 'maxFileSize' | 'updatedAt'>;
+type SpecRules = Pick<Partial<WorkspaceSettingsRecord>, 'budgets' | 'maxFileSize' | 'studioName' | 'updatedAt'>;
+
+/** The studio name every account shows until an admin sets another. */
+export const DEFAULT_STUDIO_NAME = 'Super Major Studio';
 
 const pickSpecRules = (src: any): SpecRules => {
   const out: SpecRules = {};
   if (src?.budgets && typeof src.budgets === 'object' && Object.keys(src.budgets).length > 0) out.budgets = src.budgets;
   if (Number(src?.maxFileSize) > 0) out.maxFileSize = Number(src.maxFileSize);
+  if (typeof src?.studioName === 'string' && src.studioName.trim()) out.studioName = src.studioName.trim().slice(0, 60);
   return out;
 };
 
@@ -77,6 +81,7 @@ const writeSharedSpecRulesFromBrowser = async (patch: SpecRules, savedAt: string
       ...current,
       ...(rules.budgets ? { budgets: { ...(current.budgets || {}), ...rules.budgets } } : {}),
       ...(rules.maxFileSize ? { maxFileSize: rules.maxFileSize } : {}),
+      ...(rules.studioName ? { studioName: rules.studioName } : {}),
       updatedAt: savedAt,
     };
     await s3.send(

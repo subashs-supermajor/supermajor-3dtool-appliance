@@ -600,6 +600,21 @@ class DatabaseService {
     return this.getNotificationsForUser(email).filter((n) => !n.read).length;
   }
 
+  notifyUsers(
+    recipientEmails: string[],
+    notif: Omit<UserNotification, 'id' | 'createdAt' | 'read' | 'recipientEmail'>
+  ): UserNotification[] {
+    const seen = new Set<string>();
+    const created: UserNotification[] = [];
+    for (const raw of recipientEmails) {
+      const email = (raw || '').toLowerCase().trim();
+      if (!email || seen.has(email)) continue;
+      seen.add(email);
+      created.push(this.addNotification({ ...notif, recipientEmail: email }));
+    }
+    return created;
+  }
+
   // --- Live Projects Registry (For Super Admin & Admin Live URL Visibility) ---
   getLiveProjects(): LiveProjectRecord[] {
     const savedList = this.getItem<LiveProjectRecord[]>('live_projects', []);

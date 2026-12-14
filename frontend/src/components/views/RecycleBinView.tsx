@@ -5,6 +5,7 @@ import { BoxIcon, FolderIcon, TrashIcon, RotateCcwIcon } from '../icons';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { Modal } from '../common/Modal';
 import { formatLastWorked } from '../../utils/dateFormat';
+import { ViewModeToggle, useCollectionViewMode } from '../common/ViewModeToggle';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -20,6 +21,7 @@ const entryThumb = (e: RecycleBinEntry) => {
 
 export const RecycleBinView: React.FC = () => {
   const { recycleBin, restoreFromBin, deleteFromBinForever, projects, archived } = useStore();
+  const [viewMode, setViewMode] = useCollectionViewMode();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [confirmForever, setConfirmForever] = useState<RecycleBinEntry[] | null>(null);
@@ -80,9 +82,61 @@ export const RecycleBinView: React.FC = () => {
     return `Project · ${e.project.name}`;
   };
 
+  const checkbox = (e: RecycleBinEntry) => (
+    <input
+      type="checkbox"
+      className="bin-row__check"
+      checked={selectedIds.has(e.id)}
+      onChange={() => toggle(e.id)}
+      aria-label={`Select ${entryName(e)}`}
+    />
+  );
+
+  const thumbOf = (e: RecycleBinEntry, iconSize: number) => {
+    const thumb = entryThumb(e);
+    if (thumb) return <img src={thumb} alt="" />;
+    return e.kind === 'project' ? <FolderIcon size={iconSize} /> : <BoxIcon size={iconSize} />;
+  };
+
+  const kindChip = (e: RecycleBinEntry) => (
+    <span className="chip" style={{ fontSize: '10px', marginRight: '6px' }}>
+      {e.kind === 'project' ? 'Project' : 'Model'}
+    </span>
+  );
+
+  const expiry = (e: RecycleBinEntry) => {
+    const left = daysLeft(e.deletedAt);
+    return (
+      <span className={left <= 3 ? 'bin-row__soon' : ''}>
+        {left === 0 ? 'Deletes today' : `Deletes in ${left} day${left === 1 ? '' : 's'}`}
+      </span>
+    );
+  };
+
+  const actions = (e: RecycleBinEntry) => {
+    const isBusy = busyIds.has(e.id);
+    return (
+      <div className="bin-row__actions">
+        <button type="button" className="btn btn-sec select-bar__btn" disabled={isBusy} onClick={() => restoreOne(e)}>
+          <RotateCcwIcon size={13} />
+          <span>{isBusy ? 'Restoring…' : 'Restore'}</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-sec select-bar__btn bin-row__forever"
+          disabled={isBusy}
+          onClick={() => setConfirmForever([e])}
+          aria-label={`Delete ${entryName(e)} forever`}
+        >
+          <TrashIcon size={13} />
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div>
-      <div className="phead">
+      <div className="phead" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
         <div>
           <h1>Recycle bin</h1>
           <div className="sub">
@@ -90,6 +144,7 @@ export const RecycleBinView: React.FC = () => {
             them back where they were. Published links are not affected.
           </div>
         </div>
+        <ViewModeToggle value={viewMode} onChange={setViewMode} />
       </div>
 
       {entries.length > 0 && (
@@ -134,60 +189,88 @@ export const RecycleBinView: React.FC = () => {
           <h3>Recycle bin is empty</h3>
           <p>Projects and models you delete appear here for {RECYCLE_BIN_DAYS} days.</p>
         </div>
+      ) : viewMode === 'grid' ? (
+        <div className="grid g4">
+          {entries.map((e) => (
+            <div key={e.id} className={`card bin-card ${selectedIds.has(e.id) ? 'is-selected' : ''}`}>
+              <div className="bin-card__thumb">
+                {checkbox(e)}
+                {thumbOf(e, 40)}
+              </div>
+              <div className="bin-card__body">
+                <div className="bin-row__name" title={entryName(e)}>
+                  {kindChip(e)}
+                  {entryName(e)}
+                </div>
+                <div className="bin-row__meta">
+                  <span>{where(e)}</span>
+                </div>
+                <div className="bin-row__meta">{expiry(e)}</div>
+                {actions(e)}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : viewMode === 'table' ? (
+        <div className="card" style={{ padding: 0, overflow: 'hidden', border: '1px solid var(--line)' }}>
+          <div className="table-responsive">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '40px' }} />
+                  <th style={{ width: '60px', textAlign: 'center' }}>Preview</th>
+                  <th>Name</th>
+                  <th style={{ width: '200px' }}>From</th>
+                  <th style={{ width: '200px' }}>Deleted</th>
+                  <th style={{ width: '130px' }}>Removed in</th>
+                  <th style={{ width: '170px', textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((e) => (
+                  <tr key={e.id}>
+                    <td>{checkbox(e)}</td>
+                    <td style={{ textAlign: 'center' }}>
+                      <div className="bin-row__thumb" style={{ margin: '0 auto' }}>{thumbOf(e, 18)}</div>
+                    </td>
+                    <td>
+                      {kindChip(e)}
+                      <span style={{ fontWeight: 600, fontSize: '13px', color: 'var(--ink)' }}>{entryName(e)}</span>
+                    </td>
+                    <td style={{ fontSize: '12px', color: 'var(--ink-2)' }}>{where(e)}</td>
+                    <td style={{ fontSize: '12px', color: 'var(--ink-2)' }}>{formatLastWorked(e.deletedAt)}</td>
+                    <td style={{ fontSize: '12px', color: 'var(--ink-2)' }}>{expiry(e)}</td>
+                    <td style={{ textAlign: 'right' }}>{actions(e)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <ul className="bin-list">
-          {entries.map((e) => {
-            const thumb = entryThumb(e);
-            const left = daysLeft(e.deletedAt);
-            const isBusy = busyIds.has(e.id);
-            const isSel = selectedIds.has(e.id);
-            return (
-              <li key={e.id} className={`bin-row ${isSel ? 'is-selected' : ''}`}>
-                <input
-                  type="checkbox"
-                  className="bin-row__check"
-                  checked={isSel}
-                  onChange={() => toggle(e.id)}
-                  aria-label={`Select ${entryName(e)}`}
-                />
-                <div className="bin-row__thumb" aria-hidden="true">
-                  {thumb ? <img src={thumb} alt="" /> : e.kind === 'project' ? <FolderIcon size={18} /> : <BoxIcon size={18} />}
+          {entries.map((e) => (
+            <li key={e.id} className={`bin-row ${selectedIds.has(e.id) ? 'is-selected' : ''}`}>
+              {checkbox(e)}
+              <div className="bin-row__thumb" aria-hidden="true">
+                {thumbOf(e, 18)}
+              </div>
+              <div className="bin-row__info">
+                <div className="bin-row__name" title={entryName(e)}>
+                  {kindChip(e)}
+                  {entryName(e)}
                 </div>
-                <div className="bin-row__info">
-                  <div className="bin-row__name" title={entryName(e)}>
-                    <span className="chip" style={{ fontSize: '10px', marginRight: '6px' }}>
-                      {e.kind === 'project' ? 'Project' : 'Model'}
-                    </span>
-                    {entryName(e)}
-                  </div>
-                  <div className="bin-row__meta">
-                    <span>{where(e)}</span>
-                    <span>·</span>
-                    <span>Deleted {formatLastWorked(e.deletedAt)}</span>
-                    <span>·</span>
-                    <span className={left <= 3 ? 'bin-row__soon' : ''}>
-                      {left === 0 ? 'Deletes today' : `Deletes in ${left} day${left === 1 ? '' : 's'}`}
-                    </span>
-                  </div>
+                <div className="bin-row__meta">
+                  <span>{where(e)}</span>
+                  <span>·</span>
+                  <span>Deleted {formatLastWorked(e.deletedAt)}</span>
+                  <span>·</span>
+                  {expiry(e)}
                 </div>
-                <div className="bin-row__actions">
-                  <button type="button" className="btn btn-sec select-bar__btn" disabled={isBusy} onClick={() => restoreOne(e)}>
-                    <RotateCcwIcon size={13} />
-                    <span>{isBusy ? 'Restoring…' : 'Restore'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sec select-bar__btn bin-row__forever"
-                    disabled={isBusy}
-                    onClick={() => setConfirmForever([e])}
-                    aria-label={`Delete ${entryName(e)} forever`}
-                  >
-                    <TrashIcon size={13} />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
+              </div>
+              {actions(e)}
+            </li>
+          ))}
         </ul>
       )}
 

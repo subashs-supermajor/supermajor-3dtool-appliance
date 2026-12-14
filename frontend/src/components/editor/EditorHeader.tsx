@@ -21,12 +21,13 @@ import {
   PinIcon,
   PlayIcon,
   HistoryIcon,
-  HelpCircleIcon,
 } from '../icons';
-import { OPEN_TUTORIALS_EVENT } from '../onboarding/WelcomeTour';
+import { HelpMenu } from '../common/HelpMenu';
+import { NotificationBell } from '../common/NotificationBell';
 import { UserBadge } from '../common/UserBadge';
 import { SharePopover } from './SharePopover';
 import { configFingerprint } from '../../utils/versionSnapshot';
+import { partsNotShown } from '../../utils/sceneDisplay';
 import { useStore } from '../../state/store';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -230,7 +231,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
       const modelName = safeFileName(model.name || 'model');
       const files = await exportModel(
         { model: source, materials: config?.materials, variant },
-        { ...req, selectedNames: selectedPartNames, hiddenParts: config?.hiddenParts || [] },
+        { ...req, selectedNames: selectedPartNames, hiddenParts: partsNotShown(config) },
         modelName
       );
       if (exportNeedsZip(req)) {
@@ -923,15 +924,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
           <RedoIcon size={13} />
         </button>
 
-        <button
-          type="button"
-          className="ib"
-          aria-label="Tutorials"
-          title="Tutorials"
-          onClick={() => window.dispatchEvent(new CustomEvent(OPEN_TUTORIALS_EVENT))}
-        >
-          <HelpCircleIcon size={14} />
-        </button>
+        <HelpMenu />
+
+        <NotificationBell
+          projectId={project.id}
+          modelId={model.id}
+          modelName={model.name}
+        />
         <UserBadge />
         <button
           className={`btn btn-sec ${isPreviewMode ? 'active' : ''}`}

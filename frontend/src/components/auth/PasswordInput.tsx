@@ -25,8 +25,8 @@ export const PasswordInput: React.FC<PasswordInputProps> = ({
           </span>
         )}
         <input
-          type={showPassword ? 'text' : 'password'}
           {...props}
+          type={showPassword ? 'text' : 'password'}
           style={{
             paddingLeft: showLockIcon ? '38px' : undefined,
             paddingRight: '38px',
@@ -38,7 +38,9 @@ export const PasswordInput: React.FC<PasswordInputProps> = ({
           type="button"
           className="toggle-pw"
           aria-label={showPassword ? 'Hide password' : 'Show password'}
-          onClick={() => setShowPassword(!showPassword)}
+          aria-pressed={showPassword}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setShowPassword((prev) => !prev)}
           tabIndex={-1}
         >
           {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}

@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useStore } from '../../state/store';
 import { useAuth } from '../../context/AuthContext';
@@ -88,7 +88,7 @@ const UsageMeter: React.FC<{ label: string; used: number; total: number }> = ({ 
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) => {
   const [searchParams] = useSearchParams();
-  const { org, setOrg, budgets, addBudget, maxUploadMb, setMaxUploadMb, teamMembers, getAllModels, showToast } = useStore();
+  const { org, studioName, setStudioName, budgets, addBudget, maxUploadMb, setMaxUploadMb, teamMembers, getAllModels, showToast } = useStore();
   const { currentUser } = useAuth();
   const workspaceId = workspaceIdFor(currentUser);
   // 3D Spec Rules are one set for everybody; only admins and super admins change them.
@@ -102,7 +102,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
     if (t && TAB_IDS.includes(t)) setActiveTab(t);
   }, [searchParams]);
 
-  const [workspaceName, setWorkspaceName] = useState(org?.name || '');
+  const [workspaceName, setWorkspaceName] = useState(studioName);
   const [editBudgets, setEditBudgets] = useState<Record<string, number>>({ ...budgets });
   const [maxFileSize, setMaxFileSize] = useState<number>(maxUploadMb);
   const [isSaving, setIsSaving] = useState(false);
@@ -111,18 +111,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
   useEffect(() => {
     let isMounted = true;
     workspaceSettingsApi
-      .getSettings(workspaceId)
-      .then((s) => {
-        if (!isMounted || !s) return;
-        if (s.workspaceName) setWorkspaceName(s.workspaceName);
-      })
-      .catch((err) => console.warn('[settings load error]', err));
-    workspaceSettingsApi
       .getSettings(PLATFORM_SPEC_ID)
       .then((s) => {
         if (!isMounted || !s) return;
         if (s.budgets && Object.keys(s.budgets).length > 0) setEditBudgets((prev) => ({ ...prev, ...s.budgets }));
         if (s.maxFileSize > 0) setMaxFileSize(s.maxFileSize);
+        if (s.studioName) setWorkspaceName(s.studioName);
       })
       .catch((err) => console.warn('[spec rules load error]', err));
     return () => {
@@ -131,17 +125,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
   }, [workspaceId]);
 
   const handleSaveAll = async () => {
+    // The studio name is one for everybody; only admins and super admins change it.
+    if (!canEditSpecs) return;
     const name = workspaceName.trim();
     if (!name) {
-      showToast('Enter a workspace name.');
+      showToast('Enter a studio name.');
       setActiveTab('general');
       return;
     }
     setIsSaving(true);
     try {
-      setOrg((prev) => ({ ...prev, name }));
-      await workspaceSettingsApi.updateSettings({ workspaceName: name }, workspaceId);
-      showToast('Settings saved');
+      setStudioName(name);
+      const res = await workspaceSettingsApi.updateSettings({ studioName: name }, PLATFORM_SPEC_ID);
+      showToast(
+        res.localOnly
+          ? 'Studio name saved on this device only — the shared copy couldn’t be reached. It will be sent again automatically.'
+          : 'Studio name saved for all accounts'
+      );
     } catch (err: any) {
       showToast(`Settings could not be saved: ${err?.message || err}`);
     } finally {
@@ -207,14 +207,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
   const modelCount = getAllModels().length;
   const seatsUsed = teamMembers.length + 1;
   // The top Save is for the General tab; 3D Spec Rules cards have their own.
-  const hasSavableFields = activeTab === 'general';
+  const hasSavableFields = activeTab === 'general' && canEditSpecs;
 
   return (
     <div className={embedded ? undefined : 'admin-content-scroll'}>
       <div className="settings-page-head">
         <div>
           <h1>Settings</h1>
-          <div className="sub">Your workspace name, 3D model limits and plan.</div>
+          <div className="sub">Your studio name, 3D model limits and plan.</div>
         </div>
         {hasSavableFields && (
           <button
@@ -252,12 +252,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
             <div className="settings-card-header">
               <CardTitle
                 icon={<SettingsIcon size={16} />}
-                title="Workspace name"
-                description="Shown in the sidebar under your name."
+                title="Studio name"
+                description={
+                  canEditSpecs
+                    ? 'One name for the whole studio. Every account sees it in the sidebar, profile and invitations.'
+                    : 'Set by your admin for every account.'
+                }
               />
             </div>
             <div className="settings-field">
-              <label htmlFor="ws-name">Workspace name</label>
+              <label htmlFor="ws-name">Studio name</label>
               <div className="settings-input-addon">
                 <input
                   id="ws-name"
@@ -265,9 +269,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
                   value={workspaceName}
                   maxLength={60}
                   onChange={(e) => setWorkspaceName(e.target.value)}
-                  placeholder="e.g. Acme Furniture"
+                  placeholder="Enter studio name"
+                  disabled={!canEditSpecs}
+                  readOnly={!canEditSpecs}
                 />
-                <span className="addon-text">{workspaceName.length}/60</span>
+                {/* <span className="addon-text">{workspaceName.length}/60</span> */}
               </div>
             </div>
           </div>
@@ -321,7 +327,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
                       disabled={!canEditSpecs}
                       onChange={(e) => setEditBudgets({ ...editBudgets, [cat]: Number(e.target.value) })}
                     />
-                    <span className="addon-text">triangles</span>
+                    {/* <span className="addon-text">triangles</span> */}
                   </div>
                 </div>
               ))}
@@ -336,7 +342,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
                   style={{ display: 'flex', alignItems: 'center', gap: '6px', opacity: savingSpec === 'budgets' ? 0.7 : 1 }}
                 >
                   <SaveIcon size={14} />
-                  <span>{savingSpec === 'budgets' ? 'Saving…' : 'Save triangle budgets'}</span>
+                  <span>{savingSpec === 'budgets' ? 'Saving…' : 'Save'}</span>
                 </button>
               </div>
             )}
@@ -348,7 +354,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
                 icon={<FolderIcon size={16} />}
                 tone="blue"
                 title="Max 3D file size"
-                description="Larger GLB / glTF files are refused when uploading or importing."
+                description="Larger GLB / glTF files are refused when uploading or importing. This applies to every user except admins, who have no size limit."
               />
             </div>
             <div className="settings-field">
@@ -377,7 +383,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ embedded = false }) 
                   style={{ display: 'flex', alignItems: 'center', gap: '6px', opacity: savingSpec === 'size' ? 0.7 : 1 }}
                 >
                   <SaveIcon size={14} />
-                  <span>{savingSpec === 'size' ? 'Saving…' : 'Save max file size'}</span>
+                  <span>{savingSpec === 'size' ? 'Saving…' : 'Save'}</span>
                 </button>
               </div>
             )}

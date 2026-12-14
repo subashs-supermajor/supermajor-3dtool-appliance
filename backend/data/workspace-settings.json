@@ -40,14 +40,15 @@
       "workspaceName": "",
       "embedDomains": [],
       "budgets": {},
-      "maxFileSize": 30,
+      "maxFileSize": 50,
       "apiKeys": [],
-      "updatedAt": "2026-12-11T12:57:50.980Z",
+      "updatedAt": "2026-12-14T10:52:08.515Z",
       "persistedInDynamo": false,
       "id": "workspace_platform",
       "pk": "WORKSPACE#platform",
       "sk": "SETTINGS",
-      "experienceId": "workspace_platform"
+      "experienceId": "workspace_platform",
+      "studioName": "Super Major Studio"
     },
     "usr_admin": {
       "workspaceId": "usr_admin",

@@ -29,7 +29,7 @@ export const VariantInspector: React.FC<VariantInspectorProps> = ({
   onDeleteVariant,
   onDeleteMainModel,
 }) => {
-  const { showToast, updateModel, maxUploadMb } = useStore();
+  const { showToast, updateModel, uploadLimitMb } = useStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [showImageModal, setShowImageModal] = useState<boolean>(false);
@@ -212,7 +212,7 @@ export const VariantInspector: React.FC<VariantInspectorProps> = ({
       showToast('Please select a .glb or .gltf 3D file');
       return;
     }
-    const tooLarge = uploadTooLargeMessage(file, maxUploadMb);
+    const tooLarge = uploadTooLargeMessage(file, uploadLimitMb);
     if (tooLarge) {
       showToast(tooLarge);
       return;

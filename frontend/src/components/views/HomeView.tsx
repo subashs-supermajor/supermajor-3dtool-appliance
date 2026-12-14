@@ -23,15 +23,17 @@ import { WorkspaceInvitationsCard } from '../common/WorkspaceInvitationsCard';
 import { getProjectLastWorked } from '../../utils/dateFormat';
 import { getOrRestoreLiveBlobUrl, isLiveBlobUrl } from '../../services/db/modelStorage';
 import { getDefaultProjectModelSrc } from '../../utils/modelFallback';
+import { CardModel, CardLoader, DelayedThumb } from '../common/CardModel';
 import { isProjectLive } from '../../utils/publishState';
 import { getPublicPath } from '../../utils/slugify';
 import { copyToClipboard } from '../../utils/clipboard';
 import { Copy } from 'lucide-react';
-import { ViewModeToggle, CollectionViewMode } from '../common/ViewModeToggle';
+import { ViewModeToggle, useCollectionViewMode } from '../common/ViewModeToggle';
 
 /** The live project's public address on this site, or null before it is published. */
 const getLiveUrl = (project: ProjectItem): string | null => {
-  if (!isProjectLive(project)) return null;
+  // Published, and Share to web has not been switched off since.
+  if (!isProjectLive(project) || project.shareToWeb === false) return null;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   if (project.ownerUsername && project.projectSlug) {
     return `${origin}${getPublicPath(project.ownerUsername, project.projectSlug)}`;
@@ -155,7 +157,10 @@ const ProjectThumbnail: React.FC<{ project: ProjectItem }> = ({ project }) => {
     };
   }, [hasImportedModel, heroModel?.src, heroModel?.id, project.cat, project.name, heroModel?.name]);
 
-  if (!hasImportedModel || !src) {
+  // The stored file is still being read back after a refresh.
+  if (hasImportedModel && !src) return <CardLoader />;
+
+  if (!hasImportedModel) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', color: 'var(--ink-3)' }}>
         <BoxIcon size={26} strokeWidth={1.5} style={{ opacity: 0.35 }} />
@@ -165,20 +170,22 @@ const ProjectThumbnail: React.FC<{ project: ProjectItem }> = ({ project }) => {
   }
 
   return (
-    <model-viewer
-      src={src}
-      camera-orbit="28deg 74deg 115%"
-      camera-target="auto auto auto"
-      environment-image="neutral"
-      shadow-intensity="0.8"
-      exposure="1"
-      interaction-prompt="none"
-      loading="lazy"
-      disable-zoom
-      disable-pan
-      style={{ width: '100%', height: '100%', pointerEvents: 'none' }}
-      alt={project.name}
-    />
+    <CardModel
+            viewerProps={{
+              src: src,
+              'camera-orbit': '28deg 74deg 115%',
+              'camera-target': 'auto auto auto',
+              'environment-image': 'neutral',
+              'shadow-intensity': '0.8',
+              exposure: '1',
+              'interaction-prompt': 'none',
+              loading: 'lazy',
+              'disable-zoom': true,
+              'disable-pan': true,
+              style: { width: '100%', height: '100%', pointerEvents: 'none' },
+              alt: project.name,
+            }}
+          />
   );
 };
 
@@ -207,7 +214,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [projectToDelete, setProjectToDelete] = useState<ProjectItem | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [viewMode, setViewMode] = useState<CollectionViewMode>('grid');
+  const [viewMode, setViewMode] = useCollectionViewMode();
 
   // Select mode: pick several projects and delete them together.
   const [selectMode, setSelectMode] = useState(false);
@@ -561,7 +568,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {viewMode === 'grid' && (
       <div className="grid g4">
-        {filteredProjects.map((p) => {
+        {!selectMode && (
+        <button className="newcard" onClick={onOpenNewProject} aria-label="Create new project">
+          <div className="ic">
+            <PlusIcon size={18} />
+          </div>
+          <div className="newcard-title">New project</div>
+          <div className="newcard-sub">
+            Group models by collection
+          </div>
+        </button>
+        )}
+
+        {filteredProjects.map((p, cardIndex) => {
           const t = catTint[p.cat] || 'slate';
           const fg = `var(--${t})`;
           const bg = `var(--${t}-bg)`;
@@ -611,7 +630,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
 
               <div className="band">
-                <ProjectThumbnail project={p} />
+                <DelayedThumb id={p.id} index={cardIndex}>
+                  <ProjectThumbnail project={p} />
+                </DelayedThumb>
                 <span className="ic" style={{ color: fg, background: bg }}>
                   <FolderIcon size={13} />
                   {p.cat && <span>{p.cat}</span>}
@@ -634,18 +655,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           );
         })}
-
-        {!selectMode && (
-        <button className="newcard" onClick={onOpenNewProject} aria-label="Create new project">
-          <div className="ic">
-            <PlusIcon size={18} />
-          </div>
-          <div className="newcard-title">New project</div>
-          <div className="newcard-sub">
-            Group models by collection
-          </div>
-        </button>
-        )}
       </div>
       )}
 

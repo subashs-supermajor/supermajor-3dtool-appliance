@@ -1165,6 +1165,147 @@ input::placeholder {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent);
 }
+.notif-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.notif-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent, #c05621);
+  border: 1.5px solid var(--paper, #fff);
+  pointer-events: none;
+}
+.notif-popover {
+  position: fixed;
+  width: 320px;
+  max-height: 420px;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  z-index: 9999;
+  overflow: hidden;
+}
+.notif-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.notif-popover__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.notif-popover__badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-bg, rgba(192, 86, 33, 0.12));
+  color: var(--accent, #c05621);
+}
+.notif-popover__mark {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent, #c05621);
+  cursor: pointer;
+}
+.notif-popover__list {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 280px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.notif-popover__empty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.notif-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.notif-item:hover {
+  background: var(--sunken);
+}
+.notif-item--unread {
+  background: rgba(192, 86, 33, 0.06);
+  border-color: rgba(192, 86, 33, 0.16);
+}
+.notif-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+.notif-item__tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent, #c05621);
+}
+.notif-item__time {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.notif-item__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.notif-item__msg {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  line-height: 1.35;
+}
+.notif-popover__compose {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.notif-popover__input {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  outline: none;
+}
 .folder-check {
   position: absolute;
   top: 8px;
@@ -2015,6 +2156,67 @@ input::placeholder {
 .li .eye.off {
   opacity: 1;
   color: var(--ink-3);
+}
+/* Materials tree: model objects with their materials inside. */
+.li .eye.keep {
+  opacity: 1;
+}
+.li .eye.dim {
+  color: var(--ink-4, #b9b5ac);
+  cursor: not-allowed;
+}
+.li .eye:hover:not(.dim) {
+  color: var(--ink);
+}
+.li.mrow {
+  align-items: flex-start;
+}
+.li.mrow .sw {
+  margin-top: 1px;
+}
+.li.mrow .n {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.li.mrow.nested {
+  /* Materials sit half a tab further in than their object's name. */
+  padding-left: 66px;
+}
+.li.mrow.locked .n {
+  color: var(--ink-3);
+}
+.mgroup + .mgroup {
+  margin-top: 1px;
+}
+.mgh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 10px 5px 16px;
+  border: none;
+  background: transparent;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.mgh:hover {
+  background: var(--sunken);
+}
+.mgh svg {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+.mgh .mgn {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 .lempty {
   padding: 4px 10px 6px 18px;
@@ -3509,6 +3711,18 @@ model-viewer#pmv {
 }
 .swc.on {
   border-color: var(--ink) !important;
+}
+.swc {
+  position: relative;
+  padding: 0;
+}
+.swc .swc-progress-ring {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  pointer-events: none;
+  z-index: 2;
 }
 
 .prow {
@@ -5508,3 +5722,150 @@ model-viewer [slot="ar-button"],
   color: var(--ink-2, #555); width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 @keyframes se-pulse { 50% { opacity: .55; } }
+
+/* The bell in the workspace header has no box around it (the dot still sits on it). */
+.btn.btn-sec.notif-bell-plain,
+.btn.btn-sec.notif-bell-plain:hover {
+  border-color: transparent;
+  box-shadow: none;
+}
+.btn.btn-sec.notif-bell-plain {
+  background: transparent;
+}
+.btn.btn-sec.notif-bell-plain:hover {
+  background: var(--wash, rgba(22, 21, 15, 0.06));
+}
+
+/* Recycle bin, grid view */
+.grid .card.bin-card { padding: 0; aspect-ratio: auto; }
+.bin-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.bin-card__thumb { position: relative; height: 150px; display: grid; place-items: center; color: var(--ink-3); background: #fff; }
+.bin-card__thumb img { width: 100%; height: 150px; object-fit: contain; }
+.bin-card__thumb .bin-row__check { position: absolute; top: 10px; left: 10px; }
+.bin-card__body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); }
+
+/* Help windows */
+.help-body { max-height: min(60vh, 520px); overflow-y: auto; }
+.help-section h4 { margin: 0 0 6px; font-size: 13px; }
+.help-section + .help-section { margin-top: 14px; }
+.help-section ol { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
+.help-shortcut { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.help-shortcut kbd { font-family: inherit; font-size: 11.5px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--sunken); }
+.help-note { font-size: 12.5px; color: var(--ink-2); margin: 10px 0; }
+
+/* Notification and help icons in the header: square, side by side. */
+.hdr-icon-pair { display: inline-flex; align-items: center; gap: 2px; }
+.btn.btn-sec.notif-bell-plain { width: 32px; padding: 0; justify-content: center; }
+
+/* 3D thumbnails: the editor's loader inside a card, and no model-viewer bar across the top anywhere. */
+model-viewer { --progress-bar-height: 0px; --progress-bar-color: transparent; }
+model-viewer::part(default-progress-bar) { display: none; }
+.mvl--card { position: absolute; inset: 0; pointer-events: none; padding: 8px; }
+.mvl--card .mvl__bar { width: min(120px, 70%); }
+.mvl--compact .mvl__spinner { width: 16px; height: 16px; margin: 0; }
+.mvl--compact { padding: 0; }
+/* The 3 second hold covers the whole thumbnail; the card's own buttons stay on top. */
+.mvl--card.mvl--solid { background: #fff; z-index: 1; }
+.folder .more, .folder .band .ic, .folder .band .cnt, .folder .folder-check, .card .folder-check { z-index: 2; }
+
+/* Floor looks: the floor canvas sits behind the viewer and follows its camera. */
+.floor-stage { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+/* Positioned (no z-index), so it paints above the floor and below the stage's controls. */
+.floor-stage ~ model-viewer#mv, .floor-stage ~ model-viewer#pmv { position: relative; }
+/* Exploded: hotspots mark spots on the assembled model, so they hide until the parts are back. */
+model-viewer[data-exploded] > [slot^="hotspot-"]:not([slot^="hotspot-arx-"]) { display: none !important; }
+
+/* Material settings for a locked material: read-only. */
+.mat-fs {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.mat-fs.is-locked {
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+}
+.mat-locked-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 10px 14px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--sunken, #efebe3);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.mat-locked-note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Material search at the top of the left panel; stays while the list scrolls. */
+.msearch {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 8px 10px;
+  background: var(--paper);
+  color: var(--ink-3);
+}
+.msearch > svg {
+  position: absolute;
+  left: 18px;
+  pointer-events: none;
+}
+.msearch input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 24px 0 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  outline: none;
+}
+.msearch input:focus {
+  border-color: var(--orange, #e55b2a);
+}
+.msearch button {
+  position: absolute;
+  right: 16px;
+  border: none;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Lock, delete and eye on an object's row in the Materials tree. */
+.mgh .eye {
+  display: inline-flex;
+  flex-shrink: 0;
+  opacity: 0;
+  color: var(--ink-3);
+}
+.mgh:hover .eye,
+.mgh:focus-within .eye,
+.mgh .eye.keep {
+  opacity: 1;
+}
+.mgh .eye:hover:not(.dim) svg {
+  color: var(--ink);
+}
+.mgh .eye.dim {
+  cursor: not-allowed;
+}
+.mgh .eye.dim svg {
+  color: var(--ink-4, #b9b5ac);
+}

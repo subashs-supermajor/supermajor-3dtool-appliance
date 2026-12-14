@@ -7,6 +7,7 @@ import { ValidationRuleResult } from '../../types';
 import { saveModelFile, registerLiveBlob } from '../../services/db/modelStorage';
 import { saveAssetMetadata, getAwsConfig } from '../../services/s3Service';
 import { convertGltfPbrIfNeeded } from '../../utils/gltfPbrConverter';
+import { inferCategoryFromModelName } from '../../utils/sceneDefaults';
 import { SAMPLE_MODELS, SampleModelId, sampleModelFile, sampleThumbnails, isSampleFile } from '../../utils/sampleModels';
 
 interface UploadViewProps {
@@ -27,7 +28,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
   onSavedDraft,
   onOpenEditor,
 }) => {
-  const { projects, budgets, addBudget, addModelToProject, showToast, showUnsupportedModal, maxUploadMb } = useStore();
+  const { projects, budgets, addBudget, addModelToProject, updateProjectCategory, showToast, showUnsupportedModal, uploadLimitMb } = useStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadMvRef = useRef<any>(null);
 
@@ -57,7 +58,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
       return;
     }
     if (!isSampleFile(file)) {
-      const tooLarge = uploadTooLargeMessage(file, maxUploadMb);
+      const tooLarge = uploadTooLargeMessage(file, uploadLimitMb);
       if (tooLarge) {
         showToast(tooLarge);
         return;
@@ -180,6 +181,13 @@ export const UploadView: React.FC<UploadViewProps> = ({
       thumbnail: thumbUrl,
       customImage: thumbUrl,
     });
+    if (!activeProject.cat) {
+      updateProjectCategory(
+        activeProject.id,
+        inferCategoryFromModelName(pending.name, Object.keys(budgets)),
+        true
+      );
+    }
     registerLiveBlob(newId, pending.src);
     if (pendingFile) {
       saveModelFile(newId, pendingFile);

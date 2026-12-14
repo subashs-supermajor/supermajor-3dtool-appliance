@@ -1,7 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { HelpCircleIcon, PlusIcon, UsersIcon } from '../icons';
-import { Menu } from '../common/Menu';
+import { PlusIcon } from '../icons';
+import { UserBadge } from '../common/UserBadge';
 import { useStore } from '../../state/store';
 import { useAuth } from '../../context/AuthContext';
 import { InviteMemberModal } from '../modals/InviteMemberModal';
@@ -10,28 +10,21 @@ interface RailProps {
   currentOrg: string;
   onSelectOrg: (orgName: string) => void;
   onSelectMember?: (memberId: string) => void;
+  onOpenProfile?: () => void;
   collapsed?: boolean;
 }
 
-export const Rail: React.FC<RailProps> = ({ currentOrg, onSelectOrg, collapsed = true }) => {
+export const Rail: React.FC<RailProps> = ({ currentOrg, onSelectOrg, onOpenProfile, collapsed = true }) => {
   const { teamMembers, showToast } = useStore();
-  const { role } = useAuth();
-  const [helpOpen, setHelpOpen] = useState(false);
+  const { currentUser, role } = useAuth();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [activeMemberId, setActiveMemberId] = useState<string | null>(null);
-  const helpBtnRef = useRef<HTMLButtonElement>(null);
 
   const getDashboardPath = () => {
     if (role === 'SUPER_ADMIN') return '/super-admin/dashboard';
     if (role === 'ADMIN') return '/admin/dashboard';
     return '/projects';
   };
-
-  const helpItems = [
-    { text: 'Documentation', run: () => showToast('Documentation: Super Major v1.0.0') },
-    { text: 'Keyboard shortcuts', key: '?', run: () => showToast('Keyboard Shortcuts: F (Fullscreen), Esc (Close/Cancel)') },
-    { text: 'Contact support', run: () => showToast('Support: support@supermajor.io') },
-  ];
 
   return (
     <nav className="rail" aria-label="Workspace team rail">
@@ -56,29 +49,46 @@ export const Rail: React.FC<RailProps> = ({ currentOrg, onSelectOrg, collapsed =
       </Link> */}
       <div style={{ height: '6px' }} />
 
-      {/* Dynamic Team Members added to this workspace */}
-      {teamMembers.map((member) => (
-        <button
-          key={member.id}
-          className={`ws ${activeMemberId === member.id ? 'on' : ''}`}
-          style={{
-            background: member.bg || 'var(--blue)',
-            fontWeight: 600,
-            fontSize: '11px',
-            letterSpacing: '-0.5px',
-            position: 'relative',
-          }}
-          title={`${member.name} (${member.role}) — ${member.email}`}
-          onClick={() => {
-            setActiveMemberId(member.id);
-            showToast(`${member.name} (${member.role}) · ${member.email}`);
-          }}
-        >
-          {member.initial}
-        </button>
-      ))}
+      {/* Signed-in user profile badge above the invite (+) button */}
+      <UserBadge
+        onClick={onOpenProfile}
+        title={
+          [currentUser?.firstName, currentUser?.lastName].filter(Boolean).join(' ').trim() ||
+          currentUser?.username ||
+          currentUser?.email ||
+          'Profile & Security'
+        }
+      />
 
-      {/* Quick Invite Member Action on Rail */}
+      {/* Accepted workspace collaborators who joined via invite */}
+      {teamMembers
+        .filter(
+          (member) =>
+            member.status !== 'Invited' &&
+            member.email.toLowerCase() !== (currentUser?.email || '').toLowerCase()
+        )
+        .map((member) => (
+          <button
+            key={member.id}
+            className={`ws ${activeMemberId === member.id ? 'on' : ''}`}
+            style={{
+              background: member.bg || 'var(--blue)',
+              fontWeight: 600,
+              fontSize: '11px',
+              letterSpacing: '-0.5px',
+              position: 'relative',
+            }}
+            title={`${member.name} (${member.role}) — ${member.email}`}
+            onClick={() => {
+              setActiveMemberId(member.id);
+              showToast(`${member.name} (${member.role}) · ${member.email}`);
+            }}
+          >
+            {member.initial}
+          </button>
+        ))}
+
+      {/* Quick Invite Member Action on Rail (below profile & collaborator badges) */}
       <button
         className="ws"
         style={{
@@ -97,23 +107,6 @@ export const Rail: React.FC<RailProps> = ({ currentOrg, onSelectOrg, collapsed =
       </button>
 
       <div className="sp" />
-
-      <button
-        ref={helpBtnRef}
-        className="ib"
-        style={{ color: 'rgba(255,255,255,.6)' }}
-        aria-label="Help and resources"
-        onClick={() => setHelpOpen(true)}
-      >
-        <HelpCircleIcon size={17} />
-      </button>
-
-      <Menu
-        isOpen={helpOpen}
-        anchorEl={helpBtnRef.current}
-        items={helpItems}
-        onClose={() => setHelpOpen(false)}
-      />
 
       <InviteMemberModal
         isOpen={inviteOpen}

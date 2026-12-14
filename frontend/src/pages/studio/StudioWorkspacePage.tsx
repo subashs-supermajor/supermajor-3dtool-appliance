@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAutosaveEnabled } from '../../utils/autosavePreference';
-import { isOldDefaultLook } from '../../utils/sceneDefaults';
+import { isOldDefaultLook, inferCategoryFromModelName } from '../../utils/sceneDefaults';
 import { snapshotCfg, configFingerprint, MAX_VERSIONS } from '../../utils/versionSnapshot';
 import {
   Save,
@@ -85,15 +85,18 @@ import { isProjectLive, isModelLive } from '../../utils/publishState';
 import { CategoryModal } from '../../components/modals/CategoryModal';
 import { VersionCompareModal } from '../../components/modals/VersionCompareModal';
 import { computeConfigChangeSummary, listVersionDifferences, sceneKey, versionDisplayName } from '../../utils/versionDiff';
-import { isHotspotInScope } from '../../utils/hotspotScope';
+import { isHotspotInScope, getScopedHotspots } from '../../utils/hotspotScope';
 import { deleteModelFile, saveModelFile, registerLiveBlob } from '../../services/db/modelStorage';
+import { db } from '../../services/db/database';
 import { writeProjectList, slimProjectList } from '../../services/db/projectList';
 import { bytesToMb } from '../../utils/formatSize';
 import { convertGltfPbrIfNeeded } from '../../utils/gltfPbrConverter';
 import { RotateNotice } from '../../components/common/RotateNotice';
 import { createDefaultVectaryClip } from '../../utils/animationEngine';
 import { uploadTooLargeMessage } from '../../utils/uploadLimit';
+import { restingCameraOrbit, restingCameraTarget } from '../../utils/explodeModel';
 import { Modal } from '../../components/common/Modal';
+import type { MaterialGroup } from '../../utils/materialGroups';
 
 type AppMode = 'shell' | 'editor';
 
@@ -122,8 +125,9 @@ export const StudioWorkspacePage: React.FC = () => {
     showUnsupportedModal,
     refreshProjects,
     archived,
+    teamMembers,
     deleteModelPermanently,
-    maxUploadMb,
+    uploadLimitMb,
   } = useStore();
 
   const { role, currentUser } = useAuth();
@@ -178,7 +182,8 @@ export const StudioWorkspacePage: React.FC = () => {
   });
 
   // Editor left & right sidebar collapse and resize state (with min/max bounds)
-  const MIN_LEFT_WIDTH = 180;
+  // The left panel never gets narrower than its default width.
+  const MIN_LEFT_WIDTH = 236;
   const MAX_LEFT_WIDTH = 400;
   const MIN_RIGHT_WIDTH = 240;
   const MAX_RIGHT_WIDTH = 440;
@@ -357,6 +362,8 @@ export const StudioWorkspacePage: React.FC = () => {
   const [animEdit, setAnimEdit] = useState<AnimEditState>({ mode: 'none', nodeId: 'root' });
   const [availableAnimations, setAvailableAnimations] = useState<string[]>([]);
   const [availableMaterials, setAvailableMaterials] = useState<string[]>([]);
+  // Model objects with the materials inside each, for the Materials tree.
+  const [materialGroups, setMaterialGroups] = useState<MaterialGroup[]>([]);
   const [editorStats, setEditorStats] = useState<{ mb: number; tris: number; materials: number; drawCalls?: number }>({
     mb: 0,
     tris: 0,
@@ -522,7 +529,7 @@ export const StudioWorkspacePage: React.FC = () => {
       showUnsupportedModal(file.name, projectColor);
       return;
     }
-    const tooLarge = uploadTooLargeMessage(file, maxUploadMb);
+    const tooLarge = uploadTooLargeMessage(file, uploadLimitMb);
     if (tooLarge) {
       showToast(tooLarge);
       return;
@@ -633,6 +640,9 @@ export const StudioWorkspacePage: React.FC = () => {
       ) {
         renameProject(ownerProject.id, rawName);
       }
+      if (ownerProject && !ownerProject.cat) {
+        updateProjectCategory(ownerProject.id, inferCategoryFromModelName(rawName, Object.keys(budgets)), true);
+      }
     } else if (existingProjectFound) {
       const nextCfg = getDefaultSceneConfig(blobUrl, rawName, mb);
       nextCfg.scene = {
@@ -656,9 +666,13 @@ export const StudioWorkspacePage: React.FC = () => {
       if (isUntitledProject(existingProjectFound)) {
         renameProject(existingProjectFound.id, rawName);
       }
+      if (!existingProjectFound.cat) {
+        updateProjectCategory(existingProjectFound.id, inferCategoryFromModelName(rawName, Object.keys(budgets)), true);
+      }
       window.history.replaceState({}, '', `/projects?mode=editor&projectId=${existingProjectFound.id}&modelId=${newModelId}`);
     } else {
-      const { projectId: newProjId, modelId: newModelId } = createProject(rawName, '', '', blobUrl, mb);
+      const inferredCat = inferCategoryFromModelName(rawName, Object.keys(budgets));
+      const { projectId: newProjId, modelId: newModelId } = createProject(rawName, '', inferredCat, blobUrl, mb);
       registerLiveBlob(newModelId, blobUrl);
       registerLiveBlob(blobUrl, blobUrl);
       await saveModelFile(newModelId, file);
@@ -750,6 +764,8 @@ export const StudioWorkspacePage: React.FC = () => {
         materials: [],
         activeMaterial: undefined,
         hiddenParts: [],
+        lockedMaterials: [],
+        deletedMaterials: [],
         parts: [],
         variants: (m.cfg?.variants || []).map((v, idx) => ({
           ...v,
@@ -773,6 +789,7 @@ export const StudioWorkspacePage: React.FC = () => {
     // Nothing is loaded any more: clear the material and animation lists and
     // the stats, and send the side panels back to Scene settings.
     setAvailableMaterials([]);
+    setMaterialGroups([]);
     setAvailableAnimations([]);
     setEditorStats({ mb: 0, tris: 0, materials: 1 });
     setSceneDetailedStats(undefined);
@@ -1121,8 +1138,8 @@ export const StudioWorkspacePage: React.FC = () => {
     const mv: any = document.querySelector('model-viewer#mv');
     if (mv) {
       try {
-        const o = mv.getCameraOrbit?.();
-        const t = mv.getCameraTarget?.();
+        const o = restingCameraOrbit(mv);
+        const t = restingCameraTarget(mv);
         const fov = typeof mv.getFieldOfView === 'function' ? mv.getFieldOfView() : undefined;
         if (o) {
           const orbitStr = `${((o.theta * 180) / Math.PI).toFixed(1)}deg ${((o.phi * 180) / Math.PI).toFixed(1)}deg 120%`;
@@ -1277,8 +1294,39 @@ export const StudioWorkspacePage: React.FC = () => {
 
   // When the last undo step was recorded (see handleUpdateActiveConfig).
   const undoGroupRef = useRef<{ variantId: string; at: number }>({ variantId: '', at: 0 });
+  const lastEditNotifyRef = useRef<number>(0);
+
   const handleUpdateActiveConfig = (updater: (prev: SceneConfig) => SceneConfig) => {
     if (!activeModelId || !activeModel) return;
+    const nowMs = Date.now();
+    if (nowMs - lastEditNotifyRef.current > 15000) {
+      lastEditNotifyRef.current = nowMs;
+      const actorEmail = (currentUser?.email || '').toLowerCase().trim();
+      const actorName =
+        [currentUser?.firstName, currentUser?.lastName].filter(Boolean).join(' ').trim() ||
+        currentUser?.username ||
+        currentUser?.email ||
+        'A collaborator';
+      const recipients = new Set<string>();
+      (teamMembers || []).forEach((m) => {
+        if (m.status !== 'Invited' && m.email) recipients.add(m.email.toLowerCase().trim());
+      });
+      db.getInvitations()
+        .filter((inv) => inv.status === 'ACCEPTED' && inv.inviterEmail)
+        .forEach((inv) => recipients.add(inv.inviterEmail.toLowerCase().trim()));
+      recipients.delete(actorEmail);
+      if (recipients.size > 0) {
+        db.notifyUsers(Array.from(recipients), {
+          title: `${actorName} updated ${activeModel.name}`,
+          message: `Made changes in the editor for ${activeProject?.name || 'workspace'}.`,
+          type: 'EDITOR_CHANGE',
+          actorName,
+          actorEmail,
+          projectId: activeProject?.id,
+          modelId: activeModel.id,
+        });
+      }
+    }
     const currentCfg = activeModel.cfg ? ensureVariantSettings(activeModel.cfg) : getDefaultSceneConfig();
     const currentActiveVarId = currentCfg.activeVariant || currentCfg.variants?.[0]?.id || 'c1';
 
@@ -1287,8 +1335,8 @@ export const StudioWorkspacePage: React.FC = () => {
     const mv: any = document.querySelector('model-viewer#mv');
     if (mv) {
       try {
-        const o = mv.getCameraOrbit?.();
-        const t = mv.getCameraTarget?.();
+        const o = restingCameraOrbit(mv);
+        const t = restingCameraTarget(mv);
         const fov = typeof mv.getFieldOfView === 'function' ? mv.getFieldOfView() : undefined;
         if (o) {
           liveCamera = {
@@ -1588,7 +1636,9 @@ export const StudioWorkspacePage: React.FC = () => {
                 ...c,
                 hotspots: c.hotspots.filter((h) => h.id !== hid),
               }));
-              setEditorTarget({ t: 'scene' });
+              // Stay in hotspot settings: on the next hotspot, or the empty settings.
+              const next = getScopedHotspots(activeConfig, activeModel.id).find((h) => h.id !== hid);
+              setEditorTarget({ t: 'hotspot', id: next ? next.id : 'new' });
               showToast('Hotspot deleted');
             }}
           />
@@ -1684,7 +1734,12 @@ export const StudioWorkspacePage: React.FC = () => {
               <AppSidebar collapsed={!shellSidebarOpen} onToggle={toggleSidebar} />
             ) : (
               <>
-                <Rail currentOrg={org.name} onSelectOrg={(name) => setOrg((prev) => ({ ...prev, name }))} collapsed={!shellSidebarOpen} />
+                <Rail
+                  currentOrg={org.name}
+                  onSelectOrg={(name) => setOrg((prev) => ({ ...prev, name }))}
+                  onOpenProfile={() => handleNavigate('profile', null)}
+                  collapsed={!shellSidebarOpen}
+                />
 
                 <Sidebar
                   currentView={currentView}
@@ -1916,6 +1971,7 @@ export const StudioWorkspacePage: React.FC = () => {
                   selectedTarget={editorTarget}
                   availableAnimations={availableAnimations}
                   availableMaterials={availableMaterials}
+                  materialGroups={materialGroups}
                   disabled={isPreviewMode}
                   onSelectTarget={(t) => {
                     if (isPreviewMode) return;
@@ -2111,6 +2167,7 @@ export const StudioWorkspacePage: React.FC = () => {
                     }}
                     onAvailableAnimationsChange={setAvailableAnimations}
                     onAvailableMaterialsChange={setAvailableMaterials}
+                    onMaterialGroupsChange={setMaterialGroups}
                     onImportFile={handleImportFile}
                     onDeleteModel={() => {
                       const rows = activeConfig?.variants || [];
@@ -2426,7 +2483,7 @@ export const StudioWorkspacePage: React.FC = () => {
               showUnsupportedModal(file.name, projectColor);
               return;
             }
-            const tooLarge = uploadTooLargeMessage(file, maxUploadMb);
+            const tooLarge = uploadTooLargeMessage(file, uploadLimitMb);
             if (tooLarge) {
               showToast(tooLarge);
               return;

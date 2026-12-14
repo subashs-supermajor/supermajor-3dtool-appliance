@@ -1,4 +1,5 @@
 import React from 'react';
+import { HelpMenu } from '../common/HelpMenu';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { RoleBadge } from '../common/RoleBadge';
@@ -76,7 +77,9 @@ export const AppNav: React.FC<AppNavProps> = ({ onSearch, sidebarOpen = true, on
       {role && <RoleBadge role={role} />}
 
       <div className="sp" />
-      
+
+      <HelpMenu buttonClassName="btn btn-sec notif-bell-plain" />
+
       <Link
         to="/profile"
         className="user-profile-menu-btn"

@@ -2,7 +2,7 @@
  * Display helpers shared by the editor stage and the published viewer, so a
  * setting made in the editor looks the same on the public page.
  */
-import { getThreeScene } from './explodeModel';
+import { getThreeScene, setPartVisible } from './explodeModel';
 import { queueModelViewerRender, getModelScene } from './animationEngine';
 import { isNonModelMesh } from './sceneMeshFilter';
 
@@ -166,6 +166,17 @@ export function listedParts<T>(meshes: T[], names: string[]): Set<T> {
   return out;
 }
 
+/**
+ * Everything not to show: parts hidden with the eye, plus materials deleted
+ * from the Materials list (deleting keeps them out everywhere, even after
+ * Show All or a variant switch).
+ */
+export function partsNotShown(cfg: { hiddenParts?: string[]; deletedMaterials?: string[] } | null | undefined): string[] {
+  const hidden = cfg?.hiddenParts || [];
+  const deleted = cfg?.deletedMaterials || [];
+  return deleted.length ? Array.from(new Set([...hidden, ...deleted])) : hidden;
+}
+
 /** Hide the parts listed in hiddenParts (matched by mesh or material name), or the whole model. */
 export function applyPartVisibility(mv: any, hiddenList: string[], isSceneHidden = false): void {
   const scene = getThreeScene(mv);
@@ -176,6 +187,6 @@ export function applyPartVisibility(mv: any, hiddenList: string[], isSceneHidden
     if (obj.isMesh && !isNonModelMesh(obj)) meshes.push(obj);
   });
   const hidden = isSceneHidden ? null : listedParts(meshes, hiddenList);
-  for (const obj of meshes) obj.visible = hidden ? !hidden.has(obj) : false;
+  for (const obj of meshes) setPartVisible(obj, hidden ? !hidden.has(obj) : false);
   queueModelViewerRender(mv);
 }

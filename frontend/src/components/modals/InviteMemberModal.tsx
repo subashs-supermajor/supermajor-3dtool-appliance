@@ -20,7 +20,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({ isOpen, on
   const { org, inviteTeamMember } = useStore();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState('3D Artist');
+  const [role, setRole] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -33,11 +33,15 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({ isOpen, on
       setError('Please enter a valid email address');
       return;
     }
+    if (!role) {
+      setError('Please choose a role');
+      return;
+    }
 
     inviteTeamMember(name, email, role);
     setName('');
     setEmail('');
-    setRole('3D Artist');
+    setRole('');
     setError(null);
     onClose();
   };
@@ -93,8 +97,14 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({ isOpen, on
             <select
               style={{ width: '100%' }}
               value={role}
-              onChange={(e) => setRole(e.target.value)}
+              onChange={(e) => {
+                setRole(e.target.value);
+                if (error) setError(null);
+              }}
             >
+              <option value="" disabled>
+                Choose Your Role
+              </option>
               {ROLES.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.label}
@@ -112,7 +122,7 @@ export const InviteMemberModal: React.FC<InviteMemberModalProps> = ({ isOpen, on
             Cancel
           </button>
           <button type="submit" className="btn btn-pri">
-            Send Invitation
+            Send
           </button>
         </div>
       </form>

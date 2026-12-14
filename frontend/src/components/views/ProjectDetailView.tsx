@@ -21,7 +21,8 @@ import { formatLastWorked, getProjectLastWorked } from '../../utils/dateFormat';
 import { getOrRestoreLiveBlobUrl, isLiveBlobUrl } from '../../services/db/modelStorage';
 import { ModelItem } from '../../types';
 import { getDefaultProjectModelSrc } from '../../utils/modelFallback';
-import { ViewModeToggle, CollectionViewMode } from '../common/ViewModeToggle';
+import { CardModel } from '../common/CardModel';
+import { ViewModeToggle, useCollectionViewMode } from '../common/ViewModeToggle';
 
 interface ProjectDetailViewProps {
   projectId: string;
@@ -96,19 +97,21 @@ export const ModelRowThumbnail: React.FC<{ model: ModelItem }> = ({ model }) => 
           style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
         />
       ) : finalSrc ? (
-        <model-viewer
-          src={finalSrc}
-          camera-orbit="28deg 74deg 115%"
-          camera-target="auto auto auto"
-          environment-image="neutral"
-          exposure="1"
-          interaction-prompt="none"
-          loading="lazy"
-          disable-zoom
-          disable-pan
-          style={{ width: '100%', height: '100%', pointerEvents: 'none' }}
-          alt={model.name}
-        />
+        <CardModel compact
+            viewerProps={{
+              src: finalSrc,
+              'camera-orbit': '28deg 74deg 115%',
+              'camera-target': 'auto auto auto',
+              'environment-image': 'neutral',
+              exposure: '1',
+              'interaction-prompt': 'none',
+              loading: 'lazy',
+              'disable-zoom': true,
+              'disable-pan': true,
+              style: { width: '100%', height: '100%', pointerEvents: 'none' },
+              alt: model.name,
+            }}
+          />
       ) : (
         <BoxIcon size={18} style={{ color: 'var(--ink-3)' }} />
       )}
@@ -208,7 +211,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
-  const [viewMode, setViewMode] = useState<CollectionViewMode>('grid');
+  const [viewMode, setViewMode] = useCollectionViewMode();
 
   if (!project) {
     return (
@@ -321,9 +324,10 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       {project.models.length > 0 ? (
         viewMode === 'grid' ? (
           <div className="grid g4">
-            {filteredModels.map((m) => (
+            {filteredModels.map((m, i) => (
               <ModelViewerCard
                 key={m.id}
+                index={i}
                 model={m}
                 onOpen={onOpenModel}
                 onPreview={onPreviewModel}

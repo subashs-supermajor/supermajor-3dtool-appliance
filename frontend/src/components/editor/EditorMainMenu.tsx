@@ -3,6 +3,7 @@ import { ChevronRight, Check } from 'lucide-react';
 import { useStore } from '../../state/store';
 import { EXPORT_FORMATS, ExportFormat, ExportOptions, TextureSize, exportNeedsZip } from '../../services/modelExport';
 import { openTutorials } from '../onboarding/WelcomeTour';
+import { SHORTCUTS } from '../../utils/shortcuts';
 
 type SubmenuId = 'edit' | 'export' | 'settings' | 'help';
 
@@ -51,15 +52,6 @@ interface EditorMainMenuProps {
   /** Whether the model has parts hidden in the editor. */
   hasHiddenParts: boolean;
 }
-
-const SHORTCUTS: Array<[string, string]> = [
-  ['Undo', 'Ctrl Z'],
-  ['Redo', 'Ctrl Shift Z'],
-  ['Fit to view', 'A'],
-  ['Pan', 'H'],
-  ['Fullscreen', 'F'],
-  ['Hide model', 'Ctrl Shift H'],
-];
 
 const TEXTURE_SIZES: Array<{ id: TextureSize; label: string }> = [
   { id: 'original', label: 'Original size' },

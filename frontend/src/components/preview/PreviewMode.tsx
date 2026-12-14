@@ -8,11 +8,13 @@ import { applyModelExplode } from '../../utils/explodeModel';
 import { getOrRestoreLiveBlobUrl, isLiveBlobUrl } from '../../services/db/modelStorage';
 import { createTransformedTexture } from '../../utils/textureTransform';
 import { getScopedHotspots, getHotspotRenderPosition, parseCoordString } from '../../utils/hotspotScope';
+import { hotspotLabel } from '../../utils/hotspotLabel';
 import { applyPbrMaterialsToViewer, applyVariantColor, normalizeModelMaterials, resetModelMaterialsToInitial, initialMaterialKey } from '../../utils/materialApply';
 import { SHARED_ORBIT_CONFIG, applySharedOrbitControls, beginSmoothGlide, shortestOrbit } from '../../constants/orbitConfig';
 import { getEffectiveVariantSettings } from '../../utils/variantIsolation';
 import { resetModelTransforms } from '../../utils/animationEngine';
 import { copyToClipboard } from '../../utils/clipboard';
+import { FloorStage } from '../common/FloorStage';
 
 interface PreviewModeProps {
   model: ModelItem;
@@ -407,6 +409,7 @@ export const PreviewMode: React.FC<PreviewModeProps> = ({
         className={`pvstage ${effectiveSettings.scene.mode === 'dark' ? 'dark' : ''}`}
         style={{ background: (effectiveSettings.scene.bg && (effectiveSettings.scene.bgType === 'solid' || (effectiveSettings.scene.bg !== '#FFFFFF' && effectiveSettings.scene.bg !== '#EDEDED'))) ? effectiveSettings.scene.bg : '#f4f3ef' }}
       >
+        <FloorStage lookId={effectiveSettings.scene.floorId} viewerId="pmv" />
         <model-viewer
           key={resolvedSrc || model?.id || 'pmv'}
           ref={pmvRef}
@@ -466,11 +469,11 @@ export const PreviewMode: React.FC<PreviewModeProps> = ({
                     e.stopPropagation();
                     setActiveHotspotId(isSelected ? null : h.id);
                   }}
-                  title={isSelected ? 'Click to close info' : `Hotspot #${i + 1}: ${h.label || 'Feature'}`}
+                  title={isSelected ? 'Click to close info' : hotspotLabel(h.label, i)}
                 >
                   {i + 1}
                   {!isSelected && (
-                    <span className="hs-preview-pill">{h.label || `Hotspot #${i + 1}`}</span>
+                    <span className="hs-preview-pill">{hotspotLabel(h.label, i)}</span>
                   )}
                 </button>
 
@@ -510,7 +513,7 @@ export const PreviewMode: React.FC<PreviewModeProps> = ({
                           fontFamily: "'Inter', sans-serif",
                         }}
                       >
-                        {h.label || `Hotspot #${i + 1}`}
+                        {hotspotLabel(h.label, i)}
                       </span>
                       <button
                         type="button"

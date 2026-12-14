@@ -232,14 +232,14 @@ export function computeDetailedConfigDiff(
       const ah = aHs[i];
       if (!bh && ah) {
         hsItems.push({
-          label: `Hotspot #${i + 1}`,
+          label: `Hotspot ${i + 1}`,
           before: '—',
           after: `"${ah.label || 'Point'}"`,
           status: 'added',
         });
       } else if (bh && !ah) {
         hsItems.push({
-          label: `Hotspot #${i + 1}`,
+          label: `Hotspot ${i + 1}`,
           before: `"${bh.label || 'Point'}"`,
           after: '—',
           status: 'removed',
@@ -247,7 +247,7 @@ export function computeDetailedConfigDiff(
       } else if (bh && ah) {
         const isChanged = bh.label !== ah.label || bh.position !== ah.position;
         hsItems.push({
-          label: `Hotspot #${i + 1}`,
+          label: `Hotspot ${i + 1}`,
           before: `"${bh.label || 'Point'}"`,
           after: `"${ah.label || 'Point'}"`,
           status: isChanged ? 'changed' : 'unchanged',

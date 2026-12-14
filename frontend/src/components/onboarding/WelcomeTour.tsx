@@ -65,7 +65,7 @@ const Swatches: React.FC<{ colors: string[] }> = ({ colors }) => (
   </span>
 );
 
-const TUTORIALS: Tutorial[] = [
+export const TUTORIALS: Tutorial[] = [
   {
     id: 'import',
     title: 'Import a model',

@@ -441,7 +441,11 @@ export function applyAnimationEvaluations(modelViewer: any, clip: CustomAnimatio
 
     // 2. Scene Explode Track
     if (track.property === 'scene.explode') {
-      applyModelExplode(modelViewer, Number(value));
+      // A clip that moves the camera itself keeps its own camera path.
+      applyModelExplode(modelViewer, Number(value), {
+        tilt: !clip.tracks.some((t: any) => t.property === 'camera.orbit'),
+        smooth: false, // playback gives a value for every frame already
+      });
       continue;
     }
 

@@ -26,7 +26,7 @@ export const AdminDashboard: React.FC = () => {
   const allModels = models.length > 0 ? models : getAllModels ? getAllModels() : [];
 
   // This admin's workspace only.
-  const orgName = currentUser?.organizationName || org?.name || '';
+  const orgName = org.name;
   const assignedUsers = currentUser ? usersInScope(currentUser).filter((u) => u.id !== currentUser.id) : [];
   const liveProjects = currentUser ? liveProjectsInScope(currentUser) : [];
   const recentActivity = currentUser ? recentActivityInScope(currentUser, 5) : [];

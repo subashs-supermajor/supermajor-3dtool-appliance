@@ -118,13 +118,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="ct">{recycleBin.length}</span>
         </button>
 
-        <div style={{ height: '8px' }} />
-
-        <button className="sn" onClick={onOpenNewProject} title="New project">
-          <PlusIcon size={15} />
-          <span>New project</span>
-        </button>
-
         <button
           className={`sn ${currentView === 'team' && !selectedProjectId ? 'on' : ''}`}
           aria-current={currentView === 'team' && !selectedProjectId ? 'page' : undefined}

@@ -1,10 +1,15 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { SceneConfig, MaterialOverride } from '../../../types';
-import { PaletteIcon, UploadIcon, ChevronRightIcon, ChevronDownIcon, RotateCcwIcon, RotateCwIcon, TrashIcon, CheckCircleIcon } from '../../icons';
+import { PaletteIcon, UploadIcon, ChevronRightIcon, ChevronDownIcon, RotateCcwIcon, RotateCwIcon, TrashIcon, CheckCircleIcon, LockIcon } from '../../icons';
+import { readableName } from '../../../utils/materialGroups';
 import { useStore } from '../../../state/store';
 import { Flyout } from '../../common/Flyout';
 import { initialMaterialKey } from '../../../utils/materialApply';
 import { EditableSliderValue } from '../../common/EditableSliderValue';
+import { isOptionLoaded, markOptionLoaded, LoadedOptionKind } from '../../../utils/loadedOptions';
+
+// How long a texture or colour shows its loading ring the first time a user picks it.
+const OPTION_LOAD_MS = 1500;
 
 interface MaterialInspectorProps {
   materialId?: string;
@@ -175,6 +180,11 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
   const diffuseBtnRef = useRef<HTMLButtonElement>(null);
 
   const [flyoutOpen, setFlyoutOpen] = useState<'preset' | 'color' | 'diffuse' | null>(null);
+  // Locked in the Materials list: shown read-only until it is unlocked.
+  const isMaterialLocked = !!materialId && (config.lockedMaterials || []).includes(materialId);
+  useEffect(() => {
+    if (isMaterialLocked) setFlyoutOpen(null);
+  }, [isMaterialLocked]);
   const [texturePresetTab, setTexturePresetTab] = useState<'presets' | 'custom'>('presets');
   const [textureCategory, setTextureCategory] = useState<string>('all');
   const [isTextureCatOpen, setIsTextureCatOpen] = useState(false);
@@ -292,8 +302,44 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
     showToast(`Reset ${activeMatName} to original model values`);
   };
 
+  // First pick of a texture or colour by this user: show the loading ring, then
+  // apply. Once applied it is remembered for the user, and applies at once.
+  const [loadingOption, setLoadingOption] = useState<{ kind: LoadedOptionKind; id: string } | null>(null);
+  const loadTimerRef = useRef<number | null>(null);
+  // Switching to another material (or closing the panel) cancels a pending apply.
+  useEffect(
+    () => () => {
+      if (loadTimerRef.current !== null) window.clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+      setLoadingOption(null);
+    },
+    [activeMatName]
+  );
+  const applyAfterFirstLoad = (kind: LoadedOptionKind, id: string, apply: () => void) => {
+    if (loadingOption && loadingOption.kind === kind && loadingOption.id === id) return;
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+    if (isOptionLoaded(kind, id)) {
+      setLoadingOption(null);
+      apply();
+      return;
+    }
+    setLoadingOption({ kind, id });
+    loadTimerRef.current = window.setTimeout(() => {
+      loadTimerRef.current = null;
+      markOptionLoaded(kind, id);
+      setLoadingOption(null);
+      apply();
+    }, OPTION_LOAD_MS);
+  };
+  const isOptionLoading = (kind: LoadedOptionKind, id: string) =>
+    !!loadingOption && loadingOption.kind === kind && loadingOption.id === id;
+
   // Toggle Texture Preset: 1st click applies, 2nd click unapplies
   const handleTogglePreset = (preset: (typeof PREDEFINED_TEXTURE_PRESETS)[0]) => {
+    if (isOptionLoading('texture', preset.id)) return;
     if (currentMat.presetName === preset.name) {
       updateCurrentMaterial((prev) => ({
         ...prev,
@@ -304,19 +350,22 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
       }));
       showToast(`Unapplied ${preset.name}`);
     } else {
-      updateCurrentMaterial((prev) => ({
-        ...prev,
-        baseColor: preset.color,
-        roughness: preset.roughness,
-        metalness: preset.metalness,
-        presetName: preset.name,
-      }));
-      showToast(`Applied ${preset.name}`);
+      applyAfterFirstLoad('texture', preset.id, () => {
+        updateCurrentMaterial((prev) => ({
+          ...prev,
+          baseColor: preset.color,
+          roughness: preset.roughness,
+          metalness: preset.metalness,
+          presetName: preset.name,
+        }));
+        showToast(`Applied ${preset.name}`);
+      });
     }
   };
 
   // Toggle Base Color: 1st click applies, 2nd click unapplies
   const handleToggleBaseColor = (hex: string) => {
+    if (isOptionLoading('color', hex)) return;
     if (currentMat.baseColor === hex) {
       updateCurrentMaterial((prev) => ({
         ...prev,
@@ -324,11 +373,13 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
       }));
       showToast('Unapplied base color');
     } else {
-      updateCurrentMaterial((prev) => ({
-        ...prev,
-        baseColor: hex,
-      }));
-      showToast(`Applied color ${hex}`);
+      applyAfterFirstLoad('color', hex, () => {
+        updateCurrentMaterial((prev) => ({
+          ...prev,
+          baseColor: hex,
+        }));
+        showToast(`Applied color ${hex}`);
+      });
     }
   };
 
@@ -434,6 +485,20 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
         </div>
       </div>
 
+      {isMaterialLocked && (
+        <div className="mat-locked-note" role="status">
+          <LockIcon size={12} />
+          <span>
+            <b>{readableName(materialId)}</b> is locked. Unlock it in the Materials list to edit it.
+          </span>
+        </div>
+      )}
+      {/* A locked material is read-only: every control below is disabled. */}
+      <fieldset
+        disabled={isMaterialLocked}
+        className={`mat-fs ${isMaterialLocked ? 'is-locked' : ''}`}
+        aria-disabled={isMaterialLocked || undefined}
+      >
       <div className="rp-b">
         {/* Material Selection Group */}
         {/* <div className="grp">
@@ -865,6 +930,7 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
           </button>
         </div>
       </div>
+      </fieldset>
 
       {/* Flyout 1: Texture Preset Library & Custom Diffuse Map (Two-Panel Tabbed Flyout in Sphere Format) */}
       <Flyout
@@ -951,18 +1017,32 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
                     (preset) => textureCategory === 'all' || preset.category === textureCategory
                   ).map((preset) => {
                     const isPresetActive = currentMat.presetName === preset.name;
+                    const isPresetLoading = isOptionLoading('texture', preset.id);
                     return (
                       <button
                         key={preset.id}
                         type="button"
-                        className={`envsphere ${isPresetActive ? 'on' : ''}`}
+                        className={`envsphere ${isPresetActive ? 'on' : ''} ${isPresetLoading ? 'loading' : ''}`}
                         aria-pressed={isPresetActive}
+                        aria-busy={isPresetLoading}
                         onClick={() => handleTogglePreset(preset)}
                         title={isPresetActive ? `Click to unapply ${preset.name}` : `Apply ${preset.name} (${preset.sub})`}
                       >
                         <span className="ball-wrap">
                           <span className="ball" style={{ background: preset.preview }} />
-                          {isPresetActive && (
+                          {isPresetLoading && (
+                            <svg className="env-progress-ring" viewBox="0 0 80 80" aria-hidden="true">
+                              <circle className="env-progress-track" cx="40" cy="40" r="38" />
+                              <circle
+                                className="env-progress-fill"
+                                cx="40"
+                                cy="40"
+                                r="38"
+                                style={{ animationDuration: `${OPTION_LOAD_MS}ms` }}
+                              />
+                            </svg>
+                          )}
+                          {isPresetActive && !isPresetLoading && (
                             <span className="check">
                               <CheckCircleIcon size={13} />
                             </span>
@@ -1188,15 +1268,36 @@ export const MaterialInspector: React.FC<MaterialInspectorProps> = ({
           </div>
 
           <div className="swgrid">
-            {paletteColors.map((hex) => (
-              <button
-                key={hex}
-                className={`swc ${currentMat.baseColor === hex ? 'on' : ''}`}
-                style={{ background: hex, border: '1px solid rgba(0,0,0,0.1)' }}
-                onClick={() => handleToggleBaseColor(hex)}
-                title={currentMat.baseColor === hex ? 'Click to unapply color' : `Apply color ${hex}`}
-              />
-            ))}
+            {paletteColors.map((hex) => {
+              const isColorLoading = isOptionLoading('color', hex);
+              return (
+                <button
+                  key={hex}
+                  className={`swc ${currentMat.baseColor === hex ? 'on' : ''} ${isColorLoading ? 'loading' : ''}`}
+                  style={{ background: hex, border: '1px solid rgba(0,0,0,0.1)' }}
+                  aria-busy={isColorLoading}
+                  onClick={() => handleToggleBaseColor(hex)}
+                  title={currentMat.baseColor === hex ? 'Click to unapply color' : `Apply color ${hex}`}
+                >
+                  {isColorLoading && (
+                    <svg className="swc-progress-ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                      <rect className="bg-swatch-progress-track" x="2" y="2" width="96" height="96" rx="14" ry="14" />
+                      <rect
+                        className="bg-swatch-progress-fill"
+                        x="2"
+                        y="2"
+                        width="96"
+                        height="96"
+                        rx="14"
+                        ry="14"
+                        pathLength={100}
+                        style={{ animationDuration: `${OPTION_LOAD_MS}ms` }}
+                      />
+                    </svg>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </Flyout>

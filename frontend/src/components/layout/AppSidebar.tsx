@@ -12,12 +12,10 @@ import {
   FolderIcon,
   GridIcon,
   ShieldIcon,
-  HelpCircleIcon,
   PlusIcon,
 } from '../icons';
 import { usersInScope } from '../../services/api/workspaceScope';
 import { db } from '../../services/db/database';
-import { Menu } from '../common/Menu';
 import { NewProjectModal } from '../modals/NewProjectModal';
 import { InviteMemberModal } from '../modals/InviteMemberModal';
 
@@ -30,10 +28,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
   const navigate = useNavigate();
   const { role, currentUser, hasPermission } = useAuth();
   const { org, projects, archived, teamMembers, showToast, createProject } = useStore();
-  const [helpOpen, setHelpOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const helpBtnRef = useRef<HTMLButtonElement>(null);
   const [selectedOrg, setSelectedOrg] = useState<string>(org?.name || 'Studio');
   const [activeMemberId, setActiveMemberId] = useState<string | null>(null);
 
@@ -54,11 +50,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
   const storagePct = org ? Math.min(100, (org.storage.u / org.storage.t) * 100) : 25;
   const modelsPct = org ? Math.min(100, (totalModels / org.models.t) * 100) : 10;
 
-  const helpItems = [
-    { text: 'Keyboard shortcuts', key: '?', run: () => showToast('Keyboard Shortcuts: F (Fullscreen), Esc (Close/Cancel)') },
-    { text: 'Documentation', run: () => showToast('Documentation: Super Major v1.0.0') },
-    { text: 'Contact support', run: () => showToast('Support: support@supermajor.io') },
-  ];
 
   // For CLIENT / USER role, render the exact fixed Studio Sidebar + Rail
   if (role === 'USER') {
@@ -136,23 +127,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
 
           <div className="sp" />
 
-          <button
-            ref={helpBtnRef}
-            className="ib"
-            style={{ color: 'rgba(255,255,255,.6)' }}
-            aria-label="Help and resources"
-            onClick={() => setHelpOpen(true)}
-          >
-            <HelpCircleIcon size={17} />
-          </button>
-
-          <Menu
-            isOpen={helpOpen}
-            anchorEl={helpBtnRef.current}
-            items={helpItems}
-            onClose={() => setHelpOpen(false)}
-          />
-
           <InviteMemberModal
             isOpen={inviteOpen}
             onClose={() => setInviteOpen(false)}
@@ -168,7 +142,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
             <h2 title={userDisplayName} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {userDisplayName}
             </h2>
-            <div className="p">Studio workspace</div>
+            <div className="p">{org.name}</div>
           </div>
 
           <div className="side-n">
@@ -317,7 +291,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
           )}
         </Link>
 
-        {onToggle && !collapsed && (
+        {/* {onToggle && !collapsed && (
           <div
             className="sidebar-top-header"
             style={{
@@ -333,7 +307,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
               {role === 'SUPER_ADMIN' ? 'Governance' : 'Workspace'}
             </span>
           </div>
-        )}
+        )} */}
 
         {/* SUPER ADMIN SIDEBAR */}
         {role === 'SUPER_ADMIN' && (
@@ -444,7 +418,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
         {role === 'ADMIN' && (
           <>
             <div className="sidebar-heading">
-              Workspace Management
+              Workspace
             </div>
             <NavLink
               to="/admin/dashboard"
@@ -521,7 +495,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ collapsed = false, onTog
       </div>
 
       <div className="app-sidebar-footer" style={{ padding: '12px 14px', borderTop: '1px solid var(--line)', fontSize: '11px', color: 'var(--ink-3)' }}>
-        <div>Org: <b>{currentUser?.organizationName || 'Super Major'}</b></div>
+        <div>Org: <b>{org.name}</b></div>
         <div style={{ marginTop: '2px' }}>Role: <span className="mono">{role}</span></div>
       </div>
     </aside>

@@ -3,6 +3,7 @@ import { formatModelSize } from '../../utils/formatSize';
 import { ModelItem } from '../../types';
 import { MoreDotsIcon, EyeIcon, ArchiveIcon, CloseIcon } from '../icons';
 import { Menu } from './Menu';
+import { CardModel, CardLoader, DelayedThumb } from './CardModel';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { useStore } from '../../state/store';
 import { getOrRestoreLiveBlobUrl, isLiveBlobUrl } from '../../services/db/modelStorage';
@@ -11,6 +12,8 @@ import { getDefaultProjectModelSrc } from '../../utils/modelFallback';
 
 interface ModelCardProps {
   model: ModelItem;
+  /** Position in the grid; cards after the third wait 3 seconds behind the loader. */
+  index?: number;
   isArchived?: boolean;
   selectMode?: boolean;
   isSelected?: boolean;
@@ -21,6 +24,7 @@ interface ModelCardProps {
 
 export const ModelViewerCard: React.FC<ModelCardProps> = ({
   model,
+  index = 0,
   isArchived,
   selectMode = false,
   isSelected = false,
@@ -190,7 +194,7 @@ export const ModelViewerCard: React.FC<ModelCardProps> = ({
             )}
           </span>
         )}
-        {!selectMode && <div className="badge">{getStatusChip(model.status)}</div>}
+        {/* {!selectMode && <div className="badge">{getStatusChip(model.status)}</div>} */}
         {!selectMode && (
           <button
             ref={moreBtnRef}
@@ -204,6 +208,7 @@ export const ModelViewerCard: React.FC<ModelCardProps> = ({
             <MoreDotsIcon size={14} />
           </button>
         )}
+        <DelayedThumb id={model.id} index={index}>
         {hasImportedModel && savedImage ? (
           // The image saved from the editor (its lighting, colours and materials).
           <img
@@ -213,31 +218,35 @@ export const ModelViewerCard: React.FC<ModelCardProps> = ({
             style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
           />
         ) : hasImportedModel && cardSrc ? (
-          <model-viewer
-            src={cardSrc}
-            camera-orbit="28deg 74deg 115%"
-            camera-target="auto auto auto"
-            environment-image="neutral"
-            shadow-intensity="0.35"
-            shadow-softness="0.9"
-            exposure="1"
-            interaction-prompt="none"
-            loading="lazy"
-            disable-zoom
-            // disable-pan
-            style={{ width: '100%', height: '100%', pointerEvents: 'none' }}
-            alt={model.name}
+          <CardModel
+            viewerProps={{
+              src: cardSrc,
+              'camera-orbit': '28deg 74deg 115%',
+              'camera-target': 'auto auto auto',
+              'environment-image': 'neutral',
+              'shadow-intensity': '0.35',
+              'shadow-softness': '0.9',
+              exposure: '1',
+              'interaction-prompt': 'none',
+              loading: 'lazy',
+              'disable-zoom': true,
+              style: { width: '100%', height: '100%', pointerEvents: 'none' },
+              alt: model.name,
+            }}
           />
+        ) : hasImportedModel ? (
+          <CardLoader />
         ) : (
           <span style={{ color: 'var(--ink-3)', fontSize: '11px' }}>Empty</span>
         )}
+        </DelayedThumb>
       </div>
       <div className="meta">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
           <div className="nm" title={model.name} style={{ flex: 1 }}>
             {model.name}
           </div>
-          {isArchived && (
+          {/* {isArchived && (
             <button
               className="btn btn-sec"
               style={{ height: '22px', fontSize: '10px', padding: '0 6px', flexShrink: 0 }}
@@ -249,7 +258,7 @@ export const ModelViewerCard: React.FC<ModelCardProps> = ({
             >
               Unarchive
             </button>
-          )}
+          )} */}
         </div>
         <div className="sub">
           <span className="mono">{formatModelSize(model.mb)}</span>

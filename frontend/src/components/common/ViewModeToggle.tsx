@@ -1,7 +1,26 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { LayoutGrid, Table2, LayoutList, type LucideIcon } from 'lucide-react';
 
 export type CollectionViewMode = 'grid' | 'table' | 'detail';
+
+const VIEW_MODE_KEY = 'sm_collection_view';
+
+/** The chosen view, shared by every list page and kept for the next visit. */
+export function useCollectionViewMode(): [CollectionViewMode, (mode: CollectionViewMode) => void] {
+  const [mode, setMode] = useState<CollectionViewMode>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem(VIEW_MODE_KEY) : null;
+    return saved === 'table' || saved === 'detail' ? saved : 'grid';
+  });
+  const change = (next: CollectionViewMode) => {
+    setMode(next);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, next);
+    } catch {
+      /* the choice just isn't remembered */
+    }
+  };
+  return [mode, change];
+}
 
 interface ViewModeToggleProps {
   value: CollectionViewMode;

@@ -37,3 +37,35 @@ export const toDisplayExposure = (exposure?: number) =>
   (typeof exposure === 'number' && !Number.isNaN(exposure) ? exposure : DEFAULT_EXPOSURE) / EXPOSURE_DISPLAY_SCALE;
 /** Number chosen in the panels -> real exposure. */
 export const fromDisplayExposure = (shown: number) => shown * EXPOSURE_DISPLAY_SCALE;
+
+const CATEGORY_KEYWORDS: Array<{ category: string; pattern: RegExp }> = [
+  { category: 'Eyewear', pattern: /\b(eyewear|glasses|sunglass\w*|goggle\w*|spectacle\w*|visor|frame)\b/i },
+  { category: 'Watches', pattern: /\b(watch\w*|clock|timepiece|chronograph|smartwatch)\b/i },
+  { category: 'Jewelry', pattern: /\b(ring|necklace|bracelet|earring\w*|pendant|jewel\w*|diamond|bangle|brooch)\b/i },
+  { category: 'Handbags', pattern: /\b(bag|handbag\w*|tote|purse|backpack|clutch|luggage|wallet|satchel|pouch)\b/i },
+  { category: 'Footwear', pattern: /\b(shoe\w*|sneaker\w*|boot\w*|heel\w*|sandal\w*|footwear|loafer\w*|slipper\w*|trainer\w*|nike)\b/i },
+];
+
+/** Infers a project category from an imported 3D model's name. */
+export const inferCategoryFromModelName = (modelName: string, availableCategories: string[] = []): string => {
+  const normalized = (modelName || '').replace(/[_-]+/g, ' ').trim();
+  const lower = normalized.toLowerCase();
+
+  for (const cat of availableCategories) {
+    if (cat && cat !== 'Other' && lower.includes(cat.toLowerCase())) {
+      return cat;
+    }
+  }
+
+  for (const rule of CATEGORY_KEYWORDS) {
+    if (rule.pattern.test(normalized)) {
+      if (availableCategories.length === 0 || availableCategories.includes(rule.category)) {
+        return rule.category;
+      }
+    }
+  }
+
+  return availableCategories.includes('Other') || availableCategories.length === 0
+    ? 'Other'
+    : availableCategories[0];
+};

@@ -2,9 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ENVS, ENV_CATEGORIES } from '../../state/store';
 import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from '../icons';
 import { EnvSphereGrid } from './EnvSphereGrid';
+import { isOptionLoaded, markOptionLoaded } from '../../utils/loadedOptions';
 
-// Remembers environments already loaded in this session so subsequent switches are instant.
-const loadedEnvIds = new Set<string>();
+// Environments this user has already applied switch instantly (kept per user,
+// across reloads); a new one shows the loading ring first.
+const loadedEnvIds = {
+  has: (id: string) => isOptionLoaded('env', id),
+  add: (id: string) => markOptionLoaded('env', id),
+};
 
 interface EnvironmentLibraryPickerProps {
   activeId: string;

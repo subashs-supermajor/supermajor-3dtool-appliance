@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { SearchIcon, UploadIcon, PlusIcon, LogOutIcon, ChevronLeftIcon, ChevronRightIcon } from '../icons';
 import { MainView } from './Sidebar';
 import { useStore } from '../../state/store';
-import { UserBadge } from '../common/UserBadge';
 import { useAuth } from '../../context/AuthContext';
+import { NotificationBell } from '../common/NotificationBell';
+import { HelpMenu } from '../common/HelpMenu';
 
 interface HeaderProps {
   currentView: MainView;
@@ -139,17 +140,20 @@ export const Header: React.FC<HeaderProps> = ({
         />
       </div>
 
-      <button className="btn btn-sec" onClick={onOpenUpload}>
+      {/* <button className="btn btn-sec" onClick={onOpenUpload}>
         <UploadIcon size={14} />
         <span>Upload</span>
-      </button>
+      </button> */}
 
       <button className="btn btn-pri" onClick={onOpenNewProject}>
         <PlusIcon size={14} />
         <span>New project</span>
       </button>
 
-      <UserBadge onClick={() => onNavigate('profile', null)} title={`${userDisplayName} — Profile & Security`} />
+      <div className="hdr-icon-pair">
+        <NotificationBell buttonClassName="btn btn-sec notif-bell-plain" />
+        <HelpMenu buttonClassName="btn btn-sec notif-bell-plain" />
+      </div>
 
       <button
         className="btn btn-sec"
@@ -157,7 +161,7 @@ export const Header: React.FC<HeaderProps> = ({
         onClick={handleLogout}
         title="Log out of Super Major"
       >
-        <LogOutIcon size={14} />
+        {/* <LogOutIcon size={14} /> */}
         <span>Logout</span>
       </button>
     </header>

@@ -19,8 +19,20 @@ export interface UserNotification {
   recipientId?: string;
   title: string;
   message: string;
-  type: 'INVITE_RECEIVED' | 'INVITE_ACCEPTED' | 'INVITE_DECLINED' | 'INFO';
+  type:
+    | 'INVITE_RECEIVED'
+    | 'INVITE_ACCEPTED'
+    | 'INVITE_DECLINED'
+    | 'ADMIN_MENTION'
+    | 'EDITOR_CHANGE'
+    | 'COMMENT_ADDED'
+    | 'UPDATE'
+    | 'INFO';
   read: boolean;
   createdAt: string;
   invitationId?: string;
+  actorName?: string;
+  actorEmail?: string;
+  projectId?: string;
+  modelId?: string;
 }

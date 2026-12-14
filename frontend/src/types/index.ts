@@ -158,6 +158,8 @@ export interface SceneSettings {
   wireframe?: boolean;
   xray?: boolean;
   depthOfField?: boolean;
+  /** A floor look from constants/floorLooks (floor, backdrop and light behind the model). */
+  floorId?: string;
   visible?: boolean;
   saturation?: number;
   bgType?: 'transparent' | 'environment' | 'solid' | 'linear' | 'radial' | 'texture';
@@ -289,6 +291,10 @@ export interface SceneConfig {
   activeMaterial?: string;
   parts?: ModelPartItem[];
   hiddenParts?: string[];
+  /** Materials locked in the Materials list: not selectable on the model, editable, hidden or deleted. */
+  lockedMaterials?: string[];
+  /** Materials deleted from the Materials list: the parts using them are removed from the model. */
+  deletedMaterials?: string[];
   versions?: VersionSnapshot[];
   animation: SceneAnimationConfig;
   camera?: VariantCameraState;
@@ -453,8 +459,9 @@ export type SelectionTarget =
   | { t: 'view'; id: string }
   | { t: 'variant'; id: string }
   | { t: 'hotspot'; id: string }
-  | { t: 'material'; id: string; highlightDisabled?: boolean; nonce?: number }
-  | { t: 'part'; id: string; highlightDisabled?: boolean; nonce?: number }
+  // `ids`: every selected material when several are picked (Ctrl/Shift-click); `id` is the last one picked.
+  | { t: 'material'; id: string; ids?: string[]; highlightDisabled?: boolean; nonce?: number }
+  | { t: 'part'; id: string; ids?: string[]; highlightDisabled?: boolean; nonce?: number }
   | { t: 'anim'; id?: string; clipType?: 'imported' | 'created' }
   | { t: 'version'; id?: string }
   | { t: 'ai'; id?: string }

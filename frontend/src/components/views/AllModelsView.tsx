@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { formatModelSize } from '../../utils/formatSize';
 import { ModelViewerCard } from '../common/ModelViewerCard';
 import { useStore } from '../../state/store';
-import { ViewModeToggle, CollectionViewMode } from '../common/ViewModeToggle';
+import { ViewModeToggle, useCollectionViewMode } from '../common/ViewModeToggle';
 import { ModelRowThumbnail, ModelRowActions } from './ProjectDetailView';
 import { formatLastWorked } from '../../utils/dateFormat';
 import { ClockIcon, FolderIcon } from '../icons';
@@ -13,7 +13,7 @@ interface AllModelsViewProps {
   onPreviewModel: (modelId: string) => void;
 }
 
-const getStatusChip = (status: string) => {
+export const getStatusChip = (status: string) => {
   switch (status) {
     case 'published':
       return (
@@ -42,7 +42,7 @@ export const AllModelsView: React.FC<AllModelsViewProps> = ({
   onPreviewModel,
 }) => {
   const { getAllModels, projects } = useStore();
-  const [viewMode, setViewMode] = useState<CollectionViewMode>('grid');
+  const [viewMode, setViewMode] = useCollectionViewMode();
   const models = getAllModels();
 
   const filtered = models.filter((m) => {
@@ -66,9 +66,10 @@ export const AllModelsView: React.FC<AllModelsViewProps> = ({
       {filtered.length > 0 ? (
         viewMode === 'grid' ? (
           <div className="grid g4">
-            {filtered.map((m) => (
+            {filtered.map((m, i) => (
               <ModelViewerCard
                 key={m.id}
+                index={i}
                 model={m}
                 onOpen={onOpenModel}
                 onPreview={onPreviewModel}

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { SceneConfig } from '../../../types';
 import { PinIcon, PlusIcon, TrashIcon, ImageIcon, TypeIcon, LinkIcon, UploadIcon } from '../../icons';
+import { hotspotLabel, isAutoHotspotName } from '../../../utils/hotspotLabel';
 
 interface HotspotInspectorProps {
   hotspotId: string;
@@ -54,6 +55,46 @@ const FieldHeader: React.FC<{ title: string; onRemove: () => void }> = ({ title,
   </div>
 );
 
+/** Hotspot settings before any hotspot is placed: the same fields, empty and inactive. */
+const EmptyHotspotSettings: React.FC = () => {
+  const chip: React.CSSProperties = { height: '24px', padding: '0 10px', fontSize: '11px', gap: '4px' };
+  return (
+    <div style={{ paddingBottom: '24px' }}>
+      <div className="rp-h">
+        <div className="ic">
+          <PinIcon size={14} />
+        </div>
+        <div>
+          <h3>Hotspot</h3>
+          <div className="t">Annotation card</div>
+        </div>
+      </div>
+      <div className="rp-b">
+        <div className="grp">
+          <label style={labelStyle}>Title</label>
+          <input type="text" placeholder="Enter Your Title" value="" disabled readOnly style={inputStyle} />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+            {['Description', 'Image', 'Button'].map((n) => (
+              <button key={n} className="btn btn-sec" style={chip} disabled>
+                <PlusIcon size={10} /> {n}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grp">
+          <label style={labelStyle}>Camera view</label>
+          <button className="btn btn-sec" style={{ width: '100%', height: '28px', fontSize: '11px' }} disabled>
+            Save
+          </button>
+        </div>
+        <div style={{ fontSize: '11px', lineHeight: 1.5, color: 'var(--ink-3, #8b857a)', marginTop: '4px' }}>
+          Click + in the Hotspots list, then click the model to place a hotspot. Its settings can then be edited here.
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const HotspotInspector: React.FC<HotspotInspectorProps> = ({
   hotspotId,
   config,
@@ -69,7 +110,8 @@ export const HotspotInspector: React.FC<HotspotInspectorProps> = ({
   const index = config.hotspots.findIndex((x) => x.id === hotspotId);
   const h = config.hotspots[index];
 
-  if (!h) return null;
+  // No hotspot yet: show the settings, empty, until one is placed on the model.
+  if (!h) return <EmptyHotspotSettings />;
 
   const updateH = (fields: Partial<typeof h>) => {
     onUpdateConfig((c) => ({
@@ -144,7 +186,7 @@ export const HotspotInspector: React.FC<HotspotInspectorProps> = ({
           <input
             type="text"
             placeholder="e.g. Ergonomic Leather Cushion"
-            value={h.label || ''}
+            value={isAutoHotspotName(h.label) ? '' : h.label || ''}
             style={inputStyle}
             onChange={(e) => updateH({ label: e.target.value })}
           />
@@ -343,6 +385,23 @@ export const HotspotInspector: React.FC<HotspotInspectorProps> = ({
               )}
             </div>
           )}
+        </div>
+
+        {/* Delete this hotspot */}
+        <div className="grp" style={{ borderBottom: 'none' }}>
+          <button
+            type="button"
+            className="btn btn-sec"
+            style={{ width: '100%', height: '28px', fontSize: '11px', gap: '6px', color: 'var(--red, #B23B2E)' }}
+            onClick={() => {
+              if (!window.confirm(`Delete ${hotspotLabel(h.label, index)}?`)) return;
+              onDeleteHotspot(h.id);
+            }}
+            title="Remove this hotspot from the model"
+          >
+            <TrashIcon size={12} />
+            Delete
+          </button>
         </div>
 
         {/* Position (collapsed) */}

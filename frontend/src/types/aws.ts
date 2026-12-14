@@ -85,6 +85,8 @@ export interface S3PublishResult {
 export interface WorkspaceSettingsRecord {
   workspaceId: string;
   workspaceName: string;
+  /** The studio name admins set for every account (kept with the 3D Spec Rules). */
+  studioName?: string;
   workspaceSlug: string;
   watermark: boolean;
   publicShare: boolean;

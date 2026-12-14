@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { isMfaRequiredByPolicy, isAdminRole } from '../../services/auth/mfaPolicy';
 import { useAuth } from '../../context/AuthContext';
@@ -372,7 +372,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ embedded = false }) =>
               )}
               <span className="dotsep">&bull;</span>
               <span className="chip" style={{ fontSize: '11px', padding: '2px 8px' }}>
-                {currentUser?.organizationName || org?.name || 'Studio Workspace'}
+                {org.name}
               </span>
             </div>
           </div>
@@ -474,8 +474,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ embedded = false }) =>
 
               <div className="settings-actions">
                 <button type="submit" className="btn btn-pri" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <SaveIcon size={14} />
-                  <span>Save changes</span>
+                  <span>Save</span>
                 </button>
               </div>
             </form>
@@ -529,14 +528,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ embedded = false }) =>
               <div style={{ marginBottom: '14px' }}>
                 <PasswordInput
                   label="Current Password"
-                  placeholder="••••••••••••"
+                  placeholder="Enter your current password"
                   autoComplete="current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                 />
                 <div className="settings-hint">
-                  Your saved password is shown as dots. For your security it is stored scrambled and can&apos;t be
-                  displayed, so type it to confirm it&apos;s you. The eye icon shows what you type.
+                  Enter your current password to confirm it&apos;s you. Click the eye icon to show or hide what you type.
                 </div>
               </div>
 
@@ -565,8 +563,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ embedded = false }) =>
                 disabled={isUpdatingPassword}
                 style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
               >
-                <LockIcon size={14} />
-                <span>{isUpdatingPassword ? 'Updating…' : 'Update Password'}</span>
+                <span>{isUpdatingPassword ? 'Updating…' : 'Save'}</span>
               </button>
             </form>
           </div>

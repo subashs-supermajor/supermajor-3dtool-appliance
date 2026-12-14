@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { SceneConfig, SelectionTarget, ModelItem } from '../../types';
 import { getScopedHotspots } from '../../utils/hotspotScope';
+import { hotspotLabel } from '../../utils/hotspotLabel';
+import { selectedMaterialNames, extendMaterialSelection } from '../../utils/materialSelection';
 import { getOrRestoreLiveBlobUrl, isLiveBlobUrl } from '../../services/db/modelStorage';
 import { getDefaultProjectModelSrc } from '../../utils/modelFallback';
 import {
@@ -28,7 +30,11 @@ import {
   SlidersIcon,
   TrashIcon,
   FolderIcon,
+  LockIcon,
+  UnlockIcon,
+  SearchIcon,
 } from '../icons';
+import { MaterialGroup, readableName } from '../../utils/materialGroups';
 import { applyCameraSnapshot } from '../../utils/cameraState';
 import { resetModelTransforms } from '../../utils/animationEngine';
 import { useStore } from '../../state/store';
@@ -42,6 +48,8 @@ interface LeftPanelProps {
   selectedTarget: SelectionTarget;
   availableAnimations: string[];
   availableMaterials?: string[];
+  /** Model objects with the materials inside each; empty shows a flat list. */
+  materialGroups?: MaterialGroup[];
   onSelectTarget: (target: SelectionTarget) => void;
   onToggleLight: (lightId: string) => void;
   onAddView: () => void;
@@ -193,6 +201,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
   selectedTarget,
   availableAnimations,
   availableMaterials = [],
+  materialGroups = [],
   onSelectTarget,
   onToggleLight,
   onAddView,
@@ -308,6 +317,328 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
       ...(config.materials || []).map((m) => m.name),
     ])
   );
+
+  // Deleted materials leave the list; locked ones stay, read-only.
+  const deletedMaterialSet = new Set(config.deletedMaterials || []);
+  const lockedMaterialSet = new Set(config.lockedMaterials || []);
+  const listedMaterials = displayMaterials.filter((n) => !deletedMaterialSet.has(n));
+
+  // The Materials tree: each model object with the materials it uses. Materials
+  // no object claims (edits kept from another variant) go under "Other materials".
+  const materialTree = React.useMemo(() => {
+    if (!materialGroups.length) return [] as MaterialGroup[];
+    const listed = new Set(listedMaterials);
+    const groups = materialGroups
+      .map((g) => ({ ...g, materials: g.materials.filter((m) => listed.has(m)) }))
+      .filter((g) => g.materials.length > 0);
+    const covered = new Set(groups.flatMap((g) => g.materials));
+    const leftover = listedMaterials.filter((m) => !covered.has(m));
+    if (leftover.length) {
+      const other = groups.find((g) => g.id === '__other__');
+      if (other) other.materials = [...other.materials, ...leftover];
+      else groups.push({ id: '__other__', name: 'Other materials', materials: leftover });
+    }
+    return groups;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [materialGroups, listedMaterials.join('\u0000')]);
+  // Search over material and object names (readable or as in the file). An
+  // object whose name matches keeps all of its materials.
+  const [materialSearch, setMaterialSearch] = useState('');
+  useEffect(() => {
+    setMaterialSearch('');
+  }, [modelId]);
+  const materialQuery = materialSearch.trim().toLowerCase();
+  const matchesQuery = (name: string) =>
+    name.toLowerCase().includes(materialQuery) || readableName(name).toLowerCase().includes(materialQuery);
+  const shownTree = !materialQuery
+    ? materialTree
+    : materialTree
+        .map((g) =>
+          g.name.toLowerCase().includes(materialQuery) ? g : { ...g, materials: g.materials.filter(matchesQuery) }
+        )
+        .filter((g) => g.materials.length > 0);
+  const shownFlat = materialQuery ? listedMaterials.filter(matchesQuery) : listedMaterials;
+  // Shift-click ranges follow the order the list shows.
+  const materialOrder = materialTree.length ? shownTree.flatMap((g) => g.materials) : shownFlat;
+
+  // Collapsed object groups in the Materials tree (all open to start).
+  const [collapsedMatGroups, setCollapsedMatGroups] = useState<Set<string>>(() => new Set());
+  const toggleMatGroup = (id: string) => {
+    setCollapsedMatGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  // The group holding the selected material opens so the row can be seen.
+  const selectedMatKey = selectedMaterialNames(selectedTarget).join('\u0000');
+  useEffect(() => {
+    if (!selectedMatKey || !materialTree.length) return;
+    const names = selectedMatKey.split('\u0000');
+    setCollapsedMatGroups((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const g of materialTree) {
+        if (next.has(g.id) && g.materials.some((m) => names.includes(m))) {
+          next.delete(g.id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [selectedMatKey, materialTree]);
+
+  const toggleMaterialLock = (matName: string) => {
+    if (!onUpdateConfig) return;
+    const label = readableName(matName);
+    const willLock = !lockedMaterialSet.has(matName);
+    onUpdateConfig((prev) => {
+      const locked = prev.lockedMaterials || [];
+      return {
+        ...prev,
+        lockedMaterials: locked.includes(matName) ? locked.filter((n) => n !== matName) : [...locked, matName],
+      };
+    });
+    showToast(willLock ? `${label} locked` : `${label} unlocked`);
+  };
+
+  const deleteMaterial = (matName: string) => {
+    if (!onUpdateConfig) return;
+    const label = readableName(matName);
+    if (lockedMaterialSet.has(matName)) {
+      showToast(`${label} is locked. Unlock it to delete it.`);
+      return;
+    }
+    if (!window.confirm(`Delete "${label}"? The parts of the model that use this material are removed. Undo brings them back.`)) {
+      return;
+    }
+    const selected = selectedMaterialNames(selectedTarget);
+    const wasSelected = selected.includes(matName);
+    onUpdateConfig((prev) => ({
+      ...prev,
+      deletedMaterials: Array.from(new Set([...(prev.deletedMaterials || []), matName])),
+      hiddenParts: (prev.hiddenParts || []).filter((n) => n !== matName),
+      activeMaterial: prev.activeMaterial === matName ? undefined : prev.activeMaterial,
+    }));
+    if (wasSelected) {
+      const rest = selected.filter((n) => n !== matName);
+      if (rest.length) {
+        onSelectTarget({ t: 'material', id: rest[rest.length - 1], ids: rest, nonce: Date.now() });
+        onUpdateConfig((c) => ({ ...c, activeMaterial: rest[rest.length - 1] }));
+      } else {
+        onSelectTarget({ t: 'scene' });
+      }
+    }
+    showToast(`${label} deleted`);
+  };
+
+  // The object rows' lock, delete and eye act on every material inside, as one
+  // change (so one undo brings it all back).
+  const toggleGroupLock = (g: MaterialGroup) => {
+    if (!onUpdateConfig) return;
+    const unlock = g.materials.every((m) => lockedMaterialSet.has(m));
+    onUpdateConfig((prev) => {
+      const rest = (prev.lockedMaterials || []).filter((n) => !g.materials.includes(n));
+      return { ...prev, lockedMaterials: unlock ? rest : [...rest, ...g.materials] };
+    });
+    showToast(unlock ? `${g.name} unlocked` : `${g.name} locked`);
+  };
+
+  const toggleGroupVisibility = (g: MaterialGroup) => {
+    if (!onUpdateConfig) return;
+    // Locked materials keep the visibility they have.
+    const names = g.materials.filter((m) => !lockedMaterialSet.has(m));
+    if (!names.length) {
+      showToast(`${g.name} is locked. Unlock it to hide or show it.`);
+      return;
+    }
+    const show = names.every((m) => config.hiddenParts?.includes(m));
+    onUpdateConfig((prev) => {
+      const rest = (prev.hiddenParts || []).filter((n) => !names.includes(n));
+      return { ...prev, hiddenParts: show ? rest : [...rest, ...names] };
+    });
+  };
+
+  const deleteGroup = (g: MaterialGroup) => {
+    if (!onUpdateConfig) return;
+    if (g.materials.some((m) => lockedMaterialSet.has(m))) {
+      showToast(`${g.name} has locked materials. Unlock them to delete it.`);
+      return;
+    }
+    const count = g.materials.length === 1 ? 'its material' : `its ${g.materials.length} materials`;
+    if (!window.confirm(`Delete "${g.name}" and ${count}? The parts of the model that use them are removed. Undo brings them back.`)) {
+      return;
+    }
+    const gone = new Set(g.materials);
+    const selected = selectedMaterialNames(selectedTarget);
+    onUpdateConfig((prev) => ({
+      ...prev,
+      deletedMaterials: Array.from(new Set([...(prev.deletedMaterials || []), ...g.materials])),
+      hiddenParts: (prev.hiddenParts || []).filter((n) => !gone.has(n)),
+      activeMaterial: prev.activeMaterial && gone.has(prev.activeMaterial) ? undefined : prev.activeMaterial,
+    }));
+    if (selected.some((n) => gone.has(n))) onSelectTarget({ t: 'scene' });
+    showToast(`${g.name} deleted`);
+  };
+
+  const renderGroupActions = (shown: MaterialGroup) => {
+    // While searching, a row lists only the matches: act on the whole object.
+    const g = materialTree.find((x) => x.id === shown.id) || shown;
+    const allLocked = g.materials.every((m) => lockedMaterialSet.has(m));
+    const anyLocked = g.materials.some((m) => lockedMaterialSet.has(m));
+    const allHidden = g.materials.every((m) => config.hiddenParts?.includes(m));
+    const action = (
+      label: string,
+      className: string,
+      icon: React.ReactNode,
+      run: (group: MaterialGroup) => void
+    ) => (
+      <span
+        className={`eye ${className}`}
+        role="button"
+        aria-label={label}
+        title={label}
+        onClick={(e) => {
+          e.stopPropagation();
+          run(g);
+        }}
+      >
+        {icon}
+      </span>
+    );
+    return (
+      <>
+        {action(
+          allLocked ? `Unlock ${g.name}` : `Lock ${g.name}`,
+          anyLocked ? 'keep' : '',
+          anyLocked ? <LockIcon size={12} /> : <UnlockIcon size={12} />,
+          toggleGroupLock
+        )}
+        {action(`Delete ${g.name}`, anyLocked ? 'dim' : '', <TrashIcon size={12} />, deleteGroup)}
+        {action(
+          allHidden ? `Show ${g.name}` : `Hide ${g.name}`,
+          `${allHidden ? 'keep' : ''} ${allLocked ? 'dim' : ''}`,
+          allHidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />,
+          toggleGroupVisibility
+        )}
+      </>
+    );
+  };
+
+  const renderMaterialRow = (matName: string, nested: boolean) => {
+    const matOverride = config.materials?.find((m) => m.name === matName);
+    const color = matOverride?.baseColor || '#D4D4D4';
+    const active =
+      isSelected('material', matName) ||
+      (selectedTarget.t === 'material' && selectedMaterialNames(selectedTarget).includes(matName));
+    const isHidden = config.hiddenParts?.includes(matName);
+    const isLocked = lockedMaterialSet.has(matName);
+    const label = readableName(matName);
+    return (
+      <button
+        key={matName}
+        className={`li mrow ${nested ? 'nested' : ''} ${active ? 'on' : ''} ${isLocked ? 'locked' : ''}`}
+        onMouseDown={(e) => {
+          // Keep Shift-click from selecting the list's text.
+          if (e.shiftKey) e.preventDefault();
+        }}
+        onClick={(e) => {
+          // Ctrl/Cmd-click adds or removes a material, Shift-click adds a range.
+          if ((e.ctrlKey || e.metaKey || e.shiftKey) && selectedTarget.t === 'material' && selectedTarget.id) {
+            if (isLocked) {
+              showToast(`${label} is locked. Unlock it to select it with others.`);
+              return;
+            }
+            let next = extendMaterialSelection(selectedTarget, matName, e.shiftKey ? 'range' : 'toggle', materialOrder);
+            // A range skips locked materials: they can't be edited.
+            if (next && (next as any).ids) {
+              const ids = ((next as any).ids as string[]).filter((n) => !lockedMaterialSet.has(n));
+              next = ids.length
+                ? { t: 'material', id: ids.includes(matName) ? matName : ids[ids.length - 1], ids, nonce: Date.now() }
+                : null;
+            }
+            if (next) {
+              onSelectTarget(next);
+              if (onUpdateConfig) onUpdateConfig((c) => ({ ...c, activeMaterial: (next as any).id }));
+            } else {
+              onSelectTarget({ t: 'scene' });
+              if (onUpdateConfig) onUpdateConfig((c) => ({ ...c, activeMaterial: undefined }));
+            }
+            return;
+          }
+          onSelectTarget({ t: 'material', id: matName, nonce: Date.now() });
+          if (onUpdateConfig) onUpdateConfig((c) => ({ ...c, activeMaterial: matName }));
+        }}
+        onDoubleClick={() => {
+          onSelectTarget({ t: 'scene' });
+          if (onUpdateConfig) onUpdateConfig((c) => ({ ...c, activeMaterial: undefined }));
+        }}
+        title={label === matName ? matName : `${label} (${matName})`}
+      >
+        <span className="sw" style={{ background: color, opacity: isHidden ? 0.35 : 1 }} />
+        <span
+          className="n"
+          style={{
+            textDecoration: isHidden ? 'line-through' : 'none',
+            opacity: isHidden ? 0.55 : 1,
+          }}
+        >
+          {label}
+        </span>
+        <span
+          className={`eye ${isLocked ? 'keep' : ''}`}
+          role="button"
+          aria-label={isLocked ? `Unlock ${label}` : `Lock ${label}`}
+          title={isLocked ? `Unlock ${label}` : `Lock ${label}: it can't be selected on the model, edited, hidden or deleted`}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleMaterialLock(matName);
+          }}
+        >
+          {isLocked ? <LockIcon size={12} /> : <UnlockIcon size={12} />}
+        </span>
+        <span
+          className={`eye ${isLocked ? 'dim' : ''}`}
+          role="button"
+          aria-label={`Delete ${label}`}
+          title={isLocked ? `${label} is locked` : `Delete ${label}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            deleteMaterial(matName);
+          }}
+        >
+          <TrashIcon size={12} />
+        </span>
+        <span
+          className={`eye ${isHidden ? 'off' : ''} ${isLocked ? 'dim' : ''}`}
+          role="button"
+          aria-label={isHidden ? `Show ${label}` : `Hide ${label}`}
+          title={isLocked ? `${label} is locked` : isHidden ? `Show ${label}` : `Hide ${label}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (isLocked) {
+              showToast(`${label} is locked. Unlock it to hide or show it.`);
+              return;
+            }
+            if (onTogglePartVisibility) {
+              onTogglePartVisibility(matName);
+            } else if (onUpdateConfig) {
+              onUpdateConfig((prev) => {
+                const currentHidden = prev.hiddenParts || [];
+                const nextHidden = currentHidden.includes(matName)
+                  ? currentHidden.filter((p) => p !== matName)
+                  : [...currentHidden, matName];
+                return { ...prev, hiddenParts: nextHidden };
+              });
+            }
+          }}
+        >
+          {isHidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+        </span>
+      </button>
+    );
+  };
 
   // When collapsed, render vertical icon rail with single right arrow toggle
   if (isCollapsed) {
@@ -984,83 +1315,54 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
 
       {/* Materials Group */}
       {(currentTab === 'material' || currentTab === 'part') && (
-      <div className={`lgrp ${openGroups.materials ? '' : 'closed'}`}>
-        <button
-          className={`lgh ${selectedTarget.t === 'material' ? 'on' : ''}`}
-          onClick={() => {
-            toggleGroup('materials');
-          }}
-        >
-          <ChevronDownIcon size={11} className="cv" />
-          <SlidersIcon size={13} style={{ flexShrink: 0 }} />
-          <span>Materials</span>
-          {/* <span
-            className="add"
-            aria-label="Open Material Editor"
-            title="Configure materials"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectTarget({ t: 'material', id: displayMaterials[0] || 'Default Material' });
+      <div className="lgrp">
+        {/* Search stands in place of the group heading. */}
+        <div className="msearch">
+          <SearchIcon size={13} />
+          <input
+            type="text"
+            value={materialSearch}
+            onChange={(e) => setMaterialSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setMaterialSearch('');
             }}
-          >
-            <SlidersIcon size={13} />
-          </span> */}
-        </button>
+            placeholder="Search materials"
+            aria-label="Search materials"
+            spellCheck={false}
+          />
+          {materialSearch && (
+            <button type="button" aria-label="Clear search" title="Clear search" onClick={() => setMaterialSearch('')}>
+              ×
+            </button>
+          )}
+        </div>
         <div className="lgb">
-          {displayMaterials.length > 0 ? (
-            displayMaterials.map((matName) => {
-              const matOverride = config.materials?.find((m) => m.name === matName);
-              const color = matOverride?.baseColor || '#D4D4D4';
-              const active = isSelected('material', matName);
-              const isHighlightDisabled = active && (selectedTarget as any).highlightDisabled === true;
-              const isHidden = config.hiddenParts?.includes(matName);
+          {materialQuery && (materialTree.length > 0 ? shownTree.length : shownFlat.length) === 0 ? (
+            <div className="lempty">No materials match "{materialSearch.trim()}"</div>
+          ) : materialTree.length > 0 ? (
+            shownTree.map((g) => {
+              // Search results are always shown open.
+              const open = !!materialQuery || !collapsedMatGroups.has(g.id);
               return (
-                <button
-                  key={matName}
-                  className={`li ${active ? 'on' : ''}`}
-                  onClick={() => {
-                    onSelectTarget({ t: 'material', id: matName, nonce: Date.now() });
-                    if (onUpdateConfig) onUpdateConfig((c) => ({ ...c, activeMaterial: matName }));
-                  }}
-                  onDoubleClick={() => {
-                    onSelectTarget({ t: 'scene' });
-                    if (onUpdateConfig) onUpdateConfig((c) => ({ ...c, activeMaterial: undefined }));
-                  }}
-                  title={`Select and highlight ${matName}`}
-                >
-                  <span className="sw" style={{ background: color, opacity: isHidden ? 0.35 : 1 }} />
-                  <span
-                    className="n"
-                    style={{
-                      textDecoration: isHidden ? 'line-through' : 'none',
-                      opacity: isHidden ? 0.55 : 1,
-                    }}
+                <div key={g.id} className="mgroup">
+                  <button
+                    type="button"
+                    className={`mgh ${open ? 'open' : ''}`}
+                    onClick={() => toggleMatGroup(g.id)}
+                    title={`${g.name}: ${g.materials.length} material${g.materials.length === 1 ? '' : 's'}`}
+                    aria-expanded={open}
                   >
-                    {matName}
-                  </span>
-                  <span
-                    className={`eye ${isHidden ? 'off' : ''}`}
-                    title={isHidden ? `Show ${matName}` : `Hide ${matName}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (onTogglePartVisibility) {
-                        onTogglePartVisibility(matName);
-                      } else if (onUpdateConfig) {
-                        onUpdateConfig((prev) => {
-                          const currentHidden = prev.hiddenParts || [];
-                          const nextHidden = currentHidden.includes(matName)
-                            ? currentHidden.filter((p) => p !== matName)
-                            : [...currentHidden, matName];
-                          return { ...prev, hiddenParts: nextHidden };
-                        });
-                      }
-                    }}
-                  >
-                    {isHidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
-                  </span>
-                </button>
+                    {open ? <ChevronDownIcon size={10} /> : <ChevronRightIcon size={10} />}
+                    <FolderIcon size={12} style={{ flexShrink: 0 }} />
+                    <span className="mgn">{g.name}</span>
+                    {renderGroupActions(g)}
+                  </button>
+                  {open && g.materials.map((matName) => renderMaterialRow(matName, true))}
+                </div>
               );
             })
+          ) : listedMaterials.length > 0 ? (
+            shownFlat.map((matName) => renderMaterialRow(matName, false))
           ) : (
             <button
               className={`li ${isSelected('material') ? 'on' : ''}`}
@@ -1206,9 +1508,31 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                         opacity: isHidden ? 0.55 : 1,
                       }}
                     >
-                      {h.label || `Hotspot ${i + 1}`}
+                      {hotspotLabel(h.label, i)}
                     </span>
-                    <span className="ct" style={{ opacity: isHidden ? 0.4 : 1, fontSize: '10px' }}>#{i + 1}</span>
+                    {/* <span
+                      className="eye"
+                      role="button"
+                      title={`Delete ${hotspotLabel(h.label, i)}`}
+                      aria-label={`Delete ${hotspotLabel(h.label, i)}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!onUpdateConfig) return;
+                        if (!window.confirm(`Delete ${hotspotLabel(h.label, i)}?`)) return;
+                        onUpdateConfig((prev) => ({
+                          ...prev,
+                          hotspots: prev.hotspots.filter((item) => item.id !== h.id),
+                        }));
+                        if (isSelected('hotspot', h.id)) {
+                          // Stay in hotspot settings: on the next hotspot, or the empty settings.
+                          const next = scopedHotspots.find((item) => item.id !== h.id);
+                          onSelectTarget({ t: 'hotspot', id: next ? next.id : 'new' });
+                        }
+                        showToast('Hotspot deleted');
+                      }}
+                    >
+                      <TrashIcon size={13} />
+                    </span> */}
                     <span
                       className={`eye ${isHidden ? 'off' : ''}`}
                       title={isHidden ? `Show ${h.label || 'hotspot'}` : `Hide ${h.label || 'hotspot'}`}
@@ -1230,15 +1554,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                 );
               })}
             </>
-          ) : (
-            <button
-              className="lempty"
-              style={{ width: '100%', textAlign: 'center', cursor: 'pointer', background: 'transparent', border: 'none', padding: '8px', color: 'var(--orange, #e55b2a)' }}
-              onClick={onStartPlaceHotspot}
-            >
-              + Click to place first hotspot
-            </button>
-          )}
+          ) : null}
         </div>
       </div>
       )}
