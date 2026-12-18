@@ -131,18 +131,18 @@ const WorkspaceModelCard: React.FC<{
       style={{
         position: 'relative',
         width: '100%',
-        aspectRatio: '4 / 3',
-        borderRadius: '8px',
-        background: 'var(--sunken, #f4f3ef)',
-        border: isActive ? '2px solid var(--accent, #C05621)' : '1px solid var(--line, #e2e0db)',
+        borderRadius: '10px',
+        background: 'var(--paper, #fff)',
+        border: isActive ? '1.5px solid var(--accent, #C05621)' : '1px solid var(--line, #e2e0db)',
         boxShadow: isActive ? '0 0 0 1px var(--accent, #C05621)' : 'none',
         overflow: 'hidden',
         padding: 0,
         margin: 0,
         cursor: 'pointer',
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        textAlign: 'left',
         transition: 'all 0.15s ease',
         outline: 'none',
       }}
@@ -161,6 +161,17 @@ const WorkspaceModelCard: React.FC<{
         }
       }}
     >
+      <div
+        style={{
+          width: '100%',
+          aspectRatio: '4 / 3',
+          background: 'var(--sunken, #f4f3ef)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
+        }}
+      >
       {currentThumbnail ? (
         <img
           src={currentThumbnail}
@@ -188,6 +199,22 @@ const WorkspaceModelCard: React.FC<{
           <BoxIcon size={20} />
         </div>
       )}
+      </div>
+      <div
+        style={{
+          padding: '7px 10px',
+          fontSize: '11.5px',
+          fontWeight: isActive ? 600 : 500,
+          color: isActive ? 'var(--accent, #C05621)' : 'var(--ink-2, #6b6860)',
+          background: isActive ? 'var(--accent-bg, #FBEEE5)' : 'var(--paper, #fff)',
+          borderTop: '1px solid var(--line, #e2e0db)',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {model.name}
+      </div>
     </button>
   );
 };
@@ -574,7 +601,8 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
           onSelectTarget({ t: 'scene' });
           if (onUpdateConfig) onUpdateConfig((c) => ({ ...c, activeMaterial: undefined }));
         }}
-        title={label === matName ? matName : `${label} (${matName})`}
+        // Same name as shown in the list, not the file's raw name.
+        title={label}
       >
         <span className="sw" style={{ background: color, opacity: isHidden ? 0.35 : 1 }} />
         <span
@@ -957,20 +985,6 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                                 if (onOpenModel) onOpenModel(id);
                               }}
                             />
-                            <div
-                              title={m.name}
-                              style={{
-                                marginTop: '4px',
-                                fontSize: '11px',
-                                color: m.id === modelId ? 'var(--accent, #C05621)' : 'var(--ink-2, #6b6860)',
-                                fontWeight: m.id === modelId ? 600 : 400,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {m.name}
-                            </div>
                           </div>
                         ))}
                       </div>
@@ -1349,7 +1363,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                     type="button"
                     className={`mgh ${open ? 'open' : ''}`}
                     onClick={() => toggleMatGroup(g.id)}
-                    title={`${g.name}: ${g.materials.length} material${g.materials.length === 1 ? '' : 's'}`}
+                    title={`${readableName(g.name)}: ${g.materials.length} material${g.materials.length === 1 ? '' : 's'}`}
                     aria-expanded={open}
                   >
                     {open ? <ChevronDownIcon size={10} /> : <ChevronRightIcon size={10} />}
@@ -1889,13 +1903,13 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
             <HistoryIcon size={13} />
             <span className="n">Version history</span>
           </button>
-          {/* <button
+          <button
             className={`li ${isSelected('ar') ? 'on' : ''}`}
             onClick={() => onSelectTarget({ t: 'ar' })}
           >
             <BoxIcon size={13} />
             <span className="n">AR</span>
-          </button> */}
+          </button>
           {/* <button
             className={`li ${isSelected('share') ? 'on' : ''}`}
             onClick={() => onSelectTarget({ t: 'share' })}

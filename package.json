@@ -20,7 +20,9 @@
     "test:ar": "npm run test:ar -w frontend",
     "s3:cors": "npm run s3:cors -w backend",
     "s3:ar-page": "npm run s3:ar-page -w backend",
-    "s3:backfill-owners": "npm run s3:backfill-owners -w backend"
+    "s3:backfill-owners": "npm run s3:backfill-owners -w backend",
+    "test": "npm run test -w backend && npm run test -w frontend",
+    "account": "npm run --silent account -w backend --"
   },
   "engines": {
     "node": ">=18"

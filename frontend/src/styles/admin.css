@@ -1025,3 +1025,7 @@ table.data-table tr:hover td {
 .settings-card .auth-input-left-icon { color: var(--ink-3); }
 .settings-card .auth-input-wrapper .toggle-pw { color: var(--ink-3); background: transparent; border: 0; }
 .settings-card .auth-input-wrapper .toggle-pw:hover { color: var(--ink); }
+.settings-card .pw-strength-container { background: var(--sunken); border-color: var(--line); margin-top: 8px; }
+.settings-card .pw-strength-bar { background: var(--line-2); }
+.settings-card .pw-check-item { color: var(--ink-2); }
+.settings-card .pw-check-item.passed { color: #15803d; }

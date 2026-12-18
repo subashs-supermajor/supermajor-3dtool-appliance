@@ -1,12 +1,12 @@
 // Adds a CORS rule to the publish bucket so the app's origin(s) can upload
-// (direct browser→S3 publish) and read published files.
+// large models with a link from the server, and read published files.
 //
 //   npm run s3:cors -- http://supermajor-appliances.s3-website.eu-north-1.amazonaws.com            (dry run)
 //   npm run s3:cors -- http://supermajor-appliances.s3-website.eu-north-1.amazonaws.com --apply    (writes)
 //
 // Existing CORS rules on the bucket are kept; only the rule with ID
 // "supermajor-app" is created or replaced. Needs s3:GetBucketCORS and
-// s3:PutBucketCORS for the credentials in backend/.env (or frontend/.env).
+// s3:PutBucketCORS for the credentials in backend/.env.
 import '../env.js';
 import { GetBucketCorsCommand, PutBucketCorsCommand } from '@aws-sdk/client-s3';
 import { s3, BUCKET } from '../s3.js';
@@ -22,7 +22,7 @@ if (origins.length === 0 || origins.some((o) => !/^https?:\/\/[^/]+$/.test(o))) 
   process.exit(1);
 }
 if (!s3) {
-  console.error('No AWS credentials found (backend/.env or frontend/.env).');
+  console.error('No AWS credentials found (backend/.env).');
   process.exit(1);
 }
 

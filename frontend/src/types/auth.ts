@@ -12,8 +12,8 @@ export interface User {
   email: string;
   username?: string;
   phone?: string;
-  passwordHash: string;
-  plainPassword?: string;
+  /** This account's id on the server; missing on example users that can't sign in. */
+  serverId?: string;
   roleId: string;
   roleType: RoleType;
   organizationId?: string;
@@ -37,7 +37,7 @@ export interface User {
   avatar?: string;
 }
 
-export type SafeUser = Omit<User, 'passwordHash' | 'mfaSecret' | 'backupCodes'>;
+export type SafeUser = Omit<User, 'mfaSecret' | 'backupCodes'>;
 
 export interface Role {
   id: string;
@@ -154,14 +154,10 @@ export interface SystemSettings {
     requireLowercase: boolean;
     requireNumbers: boolean;
     requireSpecialChars: boolean;
-    maxLoginAttempts: number;
-    accountLockoutDurationMinutes: number;
     sessionTimeoutMinutes: number;
     requireMfaForAdmins: boolean;
-    requireEmailVerification: boolean;
   };
   security: {
-    allowRegistration: boolean;
     ipAllowlist: string[];
     enableAuditLogging: boolean;
     enforceHttps: boolean;

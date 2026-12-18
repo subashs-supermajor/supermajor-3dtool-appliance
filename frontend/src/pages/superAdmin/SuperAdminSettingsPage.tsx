@@ -6,16 +6,9 @@ import { INITIAL_SETTINGS } from '../../services/db/initialData';
 import { settingsApi } from '../../services/api/settingsApi';
 import { SystemSettings } from '../../types/auth';
 import { useStore } from '../../state/store';
-import {
-  getAwsConfig,
-  saveAwsConfig,
-  setSessionAwsCredentials,
-  testS3Connection,
-  testDynamoConnection,
-  getIamPolicyJson,
-  listAllCachedExperiences,
-  listAllCachedAssets,
-} from '../../services/s3Service';
+import { getAwsConfig, getIamPolicyJson } from '../../services/aws/awsConfig';
+import { listAllCachedAssets, listAllCachedExperiences } from '../../services/aws/localRecords';
+import { testAwsConnections } from '../../services/aws/diagnostics';
 import {
   SaveIcon,
   ShieldIcon,
@@ -37,16 +30,15 @@ export const SuperAdminSettingsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'auth' | 'general' | 'security' | 'storage' | 'email' | 'integrations'>('auth');
   const [isSaving, setIsSaving] = useState(false);
 
-  // AWS Configuration State
-  const initialAws = getAwsConfig();
-  const [s3Bucket, setS3Bucket] = useState(initialAws.s3Bucket);
-  const [s3Region, setS3Region] = useState(initialAws.region);
-  const [cdnDomain, setCdnDomain] = useState(initialAws.cloudFrontDomain);
-  const [maxModelMb, setMaxModelMb] = useState(initialAws.maxUploadSizeMb);
-  const [dynamoExperiencesTable, setDynamoExperiencesTable] = useState(initialAws.dynamoExperiencesTable);
-  const [dynamoAssetsTable, setDynamoAssetsTable] = useState(initialAws.dynamoAssetsTable);
-  const [awsAccessKey, setAwsAccessKey] = useState(initialAws.accessKeyId);
-  const [awsSecretKey, setAwsSecretKey] = useState(initialAws.secretAccessKey);
+  // Where files are stored. Shown only: these are set up with the deployment.
+  const {
+    s3Bucket,
+    region: s3Region,
+    cloudFrontDomain: cdnDomain,
+    maxUploadSizeMb: maxModelMb,
+    dynamoExperiencesTable,
+    dynamoAssetsTable,
+  } = getAwsConfig();
 
   // AWS Testing & Status
   const [isTestingAws, setIsTestingAws] = useState(false);
@@ -63,14 +55,6 @@ export const SuperAdminSettingsPage: React.FC = () => {
     setIsSaving(true);
     try {
       await settingsApi.updateSettings(currentUser, settings);
-      saveAwsConfig({
-        s3Bucket,
-        region: s3Region,
-        cloudFrontDomain: cdnDomain,
-        maxUploadSizeMb: maxModelMb,
-        dynamoExperiencesTable,
-        dynamoAssetsTable,
-      });
       showToast('System settings saved');
     } catch (err: any) {
       showToast(err.message || 'Failed to save settings');
@@ -85,20 +69,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
     setDynamoTestStatus(null);
     showToast('Testing AWS S3 Bucket & DynamoDB connections...');
     try {
-      saveAwsConfig({
-        s3Bucket,
-        region: s3Region,
-        cloudFrontDomain: cdnDomain,
-        maxUploadSizeMb: maxModelMb,
-        dynamoExperiencesTable,
-        dynamoAssetsTable,
-      });
-      setSessionAwsCredentials(awsAccessKey, awsSecretKey);
-
-      const [s3Res, dynamoRes] = await Promise.all([
-        testS3Connection(),
-        testDynamoConnection(),
-      ]);
+      const { s3: s3Res, dynamo: dynamoRes } = await testAwsConnections();
 
       setS3TestStatus(s3Res);
       setDynamoTestStatus(dynamoRes);
@@ -186,7 +157,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
             onClick={() => setActiveTab('storage')}
           >
             <BoxIcon size={14} />
-            <span>Cloud S3 &amp; 3D Storage</span>
+            <span>Cloud Storage</span>
           </button>
           <button
             type="button"
@@ -343,50 +314,6 @@ export const SuperAdminSettingsPage: React.FC = () => {
               </div>
 
               <div className="settings-field">
-                <label>Maximum Failed Login Attempts</label>
-                <div className="settings-input-addon">
-                  <input
-                    type="number"
-                    min={3}
-                    max={10}
-                    value={settings.authentication.maxLoginAttempts}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        authentication: {
-                          ...settings.authentication,
-                          maxLoginAttempts: parseInt(e.target.value) || 5,
-                        },
-                      })
-                    }
-                  />
-                  <span className="addon-text">attempts</span>
-                </div>
-              </div>
-
-              <div className="settings-field">
-                <label>Account Lockout Duration</label>
-                <div className="settings-input-addon">
-                  <input
-                    type="number"
-                    min={5}
-                    max={1440}
-                    value={settings.authentication.accountLockoutDurationMinutes}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        authentication: {
-                          ...settings.authentication,
-                          accountLockoutDurationMinutes: parseInt(e.target.value) || 30,
-                        },
-                      })
-                    }
-                  />
-                  <span className="addon-text">minutes</span>
-                </div>
-              </div>
-
-              <div className="settings-field">
                 <label>Session Timeout / Expiration</label>
                 <div className="settings-input-addon">
                   <input
@@ -408,28 +335,6 @@ export const SuperAdminSettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Email Verification</div>
-                  <div className="settings-row-desc">Require email validation before granting account access</div>
-                </div>
-                <label className="settings-switch">
-                  <input
-                    type="checkbox"
-                    checked={settings.authentication.requireEmailVerification}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        authentication: {
-                          ...settings.authentication,
-                          requireEmailVerification: e.target.checked,
-                        },
-                      })
-                    }
-                  />
-                  <span className="settings-switch-slider" />
-                </label>
-              </div>
             </div>
           </div>
         )}
@@ -561,25 +466,6 @@ export const SuperAdminSettingsPage: React.FC = () => {
               </div>
 
               </fieldset>
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Public Self-Registration</div>
-                  <div className="settings-row-desc">Allow public users to sign up via /create-account</div>
-                </div>
-                <label className="settings-switch">
-                  <input
-                    type="checkbox"
-                    checked={settings.security.allowRegistration}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        security: { ...settings.security, allowRegistration: e.target.checked },
-                      })
-                    }
-                  />
-                  <span className="settings-switch-slider" />
-                </label>
-              </div>
 
               <fieldset disabled className="settings-coming-soon">
                 <legend>Coming soon</legend>
@@ -702,7 +588,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
                       type="text"
                       value={s3Bucket}
                       placeholder="supermajor-3d"
-                      onChange={(e) => setS3Bucket(e.target.value)}
+                      readOnly
                     />
                     <span className="addon-text">s3://</span>
                   </div>
@@ -711,7 +597,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
                 <div className="settings-field">
                   <label>AWS Region</label>
                   <div className="settings-input-addon">
-                    <select value={s3Region} onChange={(e) => setS3Region(e.target.value)}>
+                    <select aria-label="AWS Region" value={s3Region} disabled>
                       <option value="eu-north-1">Europe (Stockholm) - eu-north-1</option>
                       <option value="us-east-1">US East (N. Virginia) - us-east-1</option>
                       <option value="us-east-2">US East (Ohio) - us-east-2</option>
@@ -733,7 +619,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
                       type="text"
                       value={dynamoExperiencesTable}
                       placeholder="experiences"
-                      onChange={(e) => setDynamoExperiencesTable(e.target.value)}
+                      readOnly
                     />
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--ink-2)', marginTop: '4px' }}>Primary Key: <code>experienceId (S)</code></div>
@@ -746,7 +632,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
                       type="text"
                       value={dynamoAssetsTable}
                       placeholder="experience-assets"
-                      onChange={(e) => setDynamoAssetsTable(e.target.value)}
+                      readOnly
                     />
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--ink-2)', marginTop: '4px' }}>Primary Key: <code>assetId (S)</code></div>
@@ -762,7 +648,7 @@ export const SuperAdminSettingsPage: React.FC = () => {
                       type="text"
                       value={cdnDomain}
                       placeholder="d123456abcdef8.cloudfront.net"
-                      onChange={(e) => setCdnDomain(e.target.value)}
+                      readOnly
                     />
                     <span className="addon-text">HTTPS</span>
                   </div>
@@ -773,48 +659,17 @@ export const SuperAdminSettingsPage: React.FC = () => {
                   <div className="settings-input-addon">
                     <input
                       type="number"
-                      min={10}
-                      max={500}
                       value={maxModelMb}
-                      onChange={(e) => setMaxModelMb(Number(e.target.value))}
+                      readOnly
                     />
                     <span className="addon-text">MB</span>
                   </div>
                 </div>
               </div>
 
-              {/* AWS Credentials */}
-              <div style={{ marginTop: '18px', paddingTop: '16px', borderTop: '1px solid var(--line)' }}>
-                <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', fontWeight: 600 }}>AWS IAM Credentials</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-                  <div className="settings-field">
-                    <label>AWS Access Key ID</label>
-                    <div className="settings-input-addon">
-                      <input
-                        type="text"
-                        value={awsAccessKey}
-                        placeholder="AKIA..."
-                        onChange={(e) => setAwsAccessKey(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="settings-field">
-                    <label>AWS Secret Access Key</label>
-                    <div className="settings-input-addon">
-                      <input
-                        type="password"
-                        value={awsSecretKey}
-                        placeholder="••••••••••••••••••••"
-                        onChange={(e) => setAwsSecretKey(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div style={{ fontSize: '11px', color: 'var(--ink-2)', marginTop: '6px' }}>
-                  Used only for the connection test in this tab and never saved. Publishing uses the server's credentials
-                  (<code>backend/.env</code>).
-                </div>
+              <div style={{ fontSize: '11px', color: 'var(--ink-2)', marginTop: '14px' }}>
+                These values can't be edited here. The bucket, table and AWS keys used for publishing are set on the server
+                (<code>backend/.env</code>); the test above checks those.
               </div>
             </div>
 

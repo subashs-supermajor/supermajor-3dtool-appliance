@@ -1,3 +1,4 @@
+import { hotspotLinkProps, safeLink } from '../../utils/safeLink';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { ModelItem, SceneConfig, SelectionTarget, HotspotItem, AnimEditState } from '../../types';
@@ -15,7 +16,7 @@ import {
   UploadIcon,
   BoxIcon,
 } from '../icons';
-import { SAMPLE_MODELS, SampleModelId, sampleModelFile, sampleThumbnails } from '../../utils/sampleModels';
+import { RecentModels } from '../common/RecentModels';
 import { applyModelExplode, assembledModelBox, getThreeScene, materialAtPoint, partAtPoint, reapplyExplodeTilt } from '../../utils/explodeModel';
 import { highlightMaterialInScene, removeMaterialHighlight, focusCameraOnMaterial, focusCameraOnObject } from '../../utils/materialHighlight';
 import { getOrRestoreLiveBlobUrl, isLiveBlobUrl } from '../../services/db/modelStorage';
@@ -27,6 +28,7 @@ import { hotspotLabel } from '../../utils/hotspotLabel';
 import { SHARED_ORBIT_CONFIG, applySharedOrbitControls, beginSmoothGlide, shortestOrbit } from '../../constants/orbitConfig';
 import { normalizeModelMaterials, applyPbrMaterialsToViewer, resetModelMaterialsToInitial, initialMaterialKey } from '../../utils/materialApply';
 import { isNonModelMesh } from '../../utils/sceneMeshFilter';
+import { analyzeGeometries, countLineSegments, countTextures, type GeometryInput, type GeometryStats } from '../../utils/meshStats';
 import { applyShadowColor, applyPartVisibility, partsNotShown } from '../../utils/sceneDisplay';
 import { buildMaterialGroups, MaterialGroup, readableName } from '../../utils/materialGroups';
 import { selectedMaterialNames, extendMaterialSelection } from '../../utils/materialSelection';
@@ -250,6 +252,8 @@ interface StageProps {
     detailedStats?: SceneDetailedStats;
   }) => void;
   onAvailableAnimationsChange: (animations: string[]) => void;
+  /** Vertices, edges, textures, lines and face shapes, worked out a moment after the model loads. */
+  onGeometryStats?: (stats: GeometryStats & { textures: number; lines: number }) => void;
   onAvailableMaterialsChange?: (materials: string[]) => void;
   /** Model objects and the materials inside each, built when the model loads. */
   onMaterialGroupsChange?: (groups: MaterialGroup[]) => void;
@@ -311,6 +315,7 @@ export const Stage: React.FC<StageProps> = ({
   onHotspotCreated,
   onCancelPlacingHotspot,
   onModelLoaded,
+  onGeometryStats,
   onAvailableAnimationsChange,
   onAvailableMaterialsChange,
   onMaterialGroupsChange,
@@ -338,6 +343,8 @@ export const Stage: React.FC<StageProps> = ({
 }) => {
   const { showToast, showUnsupportedModal, projects, updateModel } = useStore();
   const wellRef = useRef<HTMLDivElement>(null);
+  const onGeometryStatsRef = useRef(onGeometryStats);
+  onGeometryStatsRef.current = onGeometryStats;
   const stageFileInputRef = useRef<HTMLInputElement>(null);
   const mvRef = useRef<any>(null);
   const ovlRef = useRef<SVGSVGElement>(null);
@@ -466,10 +473,34 @@ export const Stage: React.FC<StageProps> = ({
   // In-progress gizmo drag: last pointer position, or null when not dragging.
   const gizmoDragRef = useRef<{ x: number; y: number } | null>(null);
 
+  // The browser switches to or from fullscreen in one step. Starting the whole
+  // stage slightly smaller and see-through, then easing it to full size, turns
+  // that step into a soft transition.
+  const fadeViewerIn = useCallback(() => {
+    const well = wellRef.current;
+    if (!well) return;
+    well.style.transition = 'none';
+    well.style.opacity = '0';
+    well.style.transform = 'scale(0.97)';
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        well.style.transition = 'opacity 0.5s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1)';
+        well.style.opacity = '1';
+        well.style.transform = 'scale(1)';
+        window.setTimeout(() => {
+          well.style.transition = '';
+          well.style.opacity = '';
+          well.style.transform = '';
+        }, 600);
+      })
+    );
+  }, []);
+
   // Listen to browser-level fullscreen changes (including Esc key exit)
   useEffect(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(!!(document.fullscreenElement || (document as any).webkitFullscreenElement));
+      fadeViewerIn();
     };
 
     document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -491,6 +522,7 @@ export const Stage: React.FC<StageProps> = ({
       if (isPseudoFullscreen) {
         setIsPseudoFullscreen(false);
         setIsFullscreen(false);
+        fadeViewerIn();
       } else if (document.exitFullscreen) {
         document.exitFullscreen().catch((err) => console.warn(err));
       } else if ((document as any).webkitExitFullscreen) {
@@ -514,6 +546,7 @@ export const Stage: React.FC<StageProps> = ({
         // iPhone Safari has no element fullscreen: fill the screen with CSS instead.
         setIsPseudoFullscreen(true);
         setIsFullscreen(true);
+        fadeViewerIn();
       }
     }
   };
@@ -534,9 +567,6 @@ export const Stage: React.FC<StageProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   // A file is being dragged over the empty stage (drop zone lights up).
   const [isFileDragOver, setIsFileDragOver] = useState(false);
-  // Sample models offered on the empty stage.
-  const [loadingSample, setLoadingSample] = useState<SampleModelId | null>(null);
-  const [sampleThumbs, setSampleThumbs] = useState<Map<SampleModelId, string>>(() => new Map());
   const [isModelLoading, setIsModelLoading] = useState<boolean>(true);
   const [isVariantSwitch, setIsVariantSwitch] = useState<boolean>(false);
   const prevLoaderVariantRef = useRef<string | undefined>(config.activeVariant);
@@ -551,15 +581,6 @@ export const Stage: React.FC<StageProps> = ({
     if (isLiveBlobUrl(raw)) return raw;
     return '';
   });
-  // Sample thumbnails are drawn the first time the empty stage shows.
-  useEffect(() => {
-    if (resolvedSrc || sampleThumbs.size >= SAMPLE_MODELS.length) return;
-    let alive = true;
-    sampleThumbnails().then((m) => alive && setSampleThumbs(new Map(m)));
-    return () => {
-      alive = false;
-    };
-  }, [resolvedSrc, sampleThumbs.size]);
   // Built-in looks of the 3D file (glTF material variants): show the one the
   // active variant uses, and apply it again whenever the model reloads.
   const activeFileVariant = activeVariantObj?.fileVariant || null;
@@ -1761,9 +1782,19 @@ export const Stage: React.FC<StageProps> = ({
   // Restore the view to the fixed default camera state:
   // position (28deg 74deg 120%), centered target, 29deg FOV, 0deg turntable.
   // Nothing else in the scene is touched, and the model is not reloaded.
-  const handleResetCamera = useCallback(() => {
+  const fitCameraRafRef = useRef<number | null>(null);
+  const fitEndRef = useRef<{ src: string; orbit: { theta: number; phi: number; radius: number }; target: { x: number; y: number; z: number } } | null>(null);
+  const handleResetCamera = useCallback((animate: boolean = false) => {
     const mv = mvRef.current;
     if (!mv) return;
+    if (fitCameraRafRef.current !== null) {
+      cancelAnimationFrame(fitCameraRafRef.current);
+      fitCameraRafRef.current = null;
+    }
+    // Where the camera is now, to glide from it.
+    const startOrbit = animate ? mv.getCameraOrbit?.() : null;
+    const startTarget = animate ? mv.getCameraTarget?.() : null;
+    const startFov = animate ? mv.getFieldOfView?.() : null;
 
     // Reset pan state so pan is deactivated both in behavior and display
     setIsPanMode(false);
@@ -1793,7 +1824,8 @@ export const Stage: React.FC<StageProps> = ({
     mv.setAttribute('max-field-of-view', '90deg');
     mv.setAttribute('field-of-view', '29deg');
     mv.fieldOfView = '29deg';
-    if (typeof mv.jumpCameraToGoal === 'function') {
+    // When gliding, the goal is set above but not jumped to; the glide below does it.
+    if (!animate && typeof mv.jumpCameraToGoal === 'function') {
       mv.jumpCameraToGoal();
     }
 
@@ -1810,20 +1842,94 @@ export const Stage: React.FC<StageProps> = ({
     // the reset view once the camera has jumped there (next frames); saved any
     // earlier, the old view would be stored and re-applied. The saved camera is
     // set to the reset view as well, since it drives the viewer's camera-orbit.
-    requestAnimationFrame(() =>
+    const commit = () =>
       requestAnimationFrame(() =>
-        onUpdateConfig((c) => ({
-          ...c,
-          activeViewId: undefined,
-          camera: { ...(c.camera || {}), orbit: defaultSnap.orbit, target: targetStr, fov: 29 },
-          scene: {
-            ...c.scene,
-            fov: 29,
-            turntable: 0,
-          },
-        }))
-      )
-    );
+        requestAnimationFrame(() =>
+          onUpdateConfig((c) => ({
+            ...c,
+            activeViewId: undefined,
+            camera: { ...(c.camera || {}), orbit: defaultSnap.orbit, target: targetStr, fov: 29 },
+            scene: {
+              ...c.scene,
+              fov: 29,
+              turntable: 0,
+            },
+          }))
+        )
+      );
+
+    if (!animate || !startOrbit || !startTarget || typeof startFov !== 'number') {
+      if (animate && typeof mv.jumpCameraToGoal === 'function') mv.jumpCameraToGoal();
+      commit();
+      return;
+    }
+
+    const so = { theta: startOrbit.theta, phi: startOrbit.phi, radius: startOrbit.radius };
+    const st = { x: startTarget.x, y: startTarget.y, z: startTarget.z };
+    const sf = startFov as number;
+
+    const glide = (end: { orbit: { theta: number; phi: number; radius: number }; target: { x: number; y: number; z: number } }) => {
+      const eo = end.orbit, et = end.target, ef = 29;
+      const dTheta = Math.atan2(Math.sin(eo.theta - so.theta), Math.cos(eo.theta - so.theta)); // the short way round
+      const frame = (k: number) => {
+        const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; // ease in and out
+        mv.cameraOrbit = `${so.theta + dTheta * e}rad ${so.phi + (eo.phi - so.phi) * e}rad ${so.radius + (eo.radius - so.radius) * e}m`;
+        mv.cameraTarget = `${st.x + (et.x - st.x) * e}m ${st.y + (et.y - st.y) * e}m ${st.z + (et.z - st.z) * e}m`;
+        mv.fieldOfView = `${sf + (ef - sf) * e}deg`;
+        mv.jumpCameraToGoal?.();
+        queueModelViewerRender(mv);
+      };
+      const finish = () => {
+        fitCameraRafRef.current = null;
+        mv.removeEventListener('pointerdown', stop);
+        mv.cameraOrbit = '28deg 74deg 120%';
+        mv.cameraTarget = targetStr;
+        mv.fieldOfView = '29deg';
+        mv.jumpCameraToGoal?.();
+        commit();
+        // Remember the fitted view; the next glide needs to know where it ends.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const o = mv.getCameraOrbit?.();
+          const t = mv.getCameraTarget?.();
+          if (o && t) fitEndRef.current = { src: mv.src, orbit: { theta: o.theta, phi: o.phi, radius: o.radius }, target: { x: t.x, y: t.y, z: t.z } };
+        }));
+      };
+      const stop = () => {
+        if (fitCameraRafRef.current !== null) cancelAnimationFrame(fitCameraRafRef.current);
+        finish();
+      };
+      frame(0);
+      mv.addEventListener('pointerdown', stop, { once: true });
+      const t0 = performance.now();
+      const DURATION = 1600;
+      const step = (now: number) => {
+        const k = Math.min(1, Math.max(0, (now - t0) / DURATION));
+        if (k < 1) {
+          frame(k);
+          fitCameraRafRef.current = requestAnimationFrame(step);
+        } else finish();
+      };
+      fitCameraRafRef.current = requestAnimationFrame(step);
+    };
+
+    const known = fitEndRef.current;
+    if (known && known.src === mv.src) {
+      glide(known);
+      return;
+    }
+    // First time for this model: the end view is only known after the camera has
+    // been there for a frame, so go there unseen, read it, and come back.
+    mv.jumpCameraToGoal?.();
+    mv.style.visibility = 'hidden';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const o = mv.getCameraOrbit?.();
+      const t = mv.getCameraTarget?.();
+      if (!o || !t) { mv.style.visibility = ''; commit(); return; }
+      const end = { src: mv.src, orbit: { theta: o.theta, phi: o.phi, radius: o.radius }, target: { x: t.x, y: t.y, z: t.z } };
+      fitEndRef.current = end;
+      glide(end);
+      requestAnimationFrame(() => requestAnimationFrame(() => { mv.style.visibility = ''; }));
+    }));
     focusedHotspotIdRef.current = null;
     setIsHotspotFocused(false);
     requestAnimationFrame(() => drawOverlay());
@@ -2452,6 +2558,15 @@ export const Stage: React.FC<StageProps> = ({
       // A project saved exploded opens looking down on the parts again.
       reapplyExplodeTilt(mv);
 
+      // Note where Fit view ends for this model, so its glide can start at once.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const o = mv.getCameraOrbit?.();
+        const t = mv.getCameraTarget?.();
+        if (o && t && Math.abs(o.theta - (28 * Math.PI) / 180) < 1e-3 && Math.abs(o.phi - (74 * Math.PI) / 180) < 1e-3) {
+          fitEndRef.current = { src: mv.src, orbit: { theta: o.theta, phi: o.phi, radius: o.radius }, target: { x: t.x, y: t.y, z: t.z } };
+        }
+      }));
+
       // Fixed default original camera pose
       const defaultSnap: CameraSnapshot = {
         orbit: '28deg 74deg 120%',
@@ -2601,6 +2716,62 @@ export const Stage: React.FC<StageProps> = ({
           detailedStats: { ...detailedStats, polygons: triangles > 0 ? triangles : detailedStats.polygons },
         });
       };
+      // Vertices, edges, textures, lines and face shapes. Heavier than the counts
+      // above, so it runs a moment after the model shows.
+      const readGeometry = () => {
+        const scene = getThreeScene(mv);
+        if (!scene) return null;
+        const byGeometry = new Map<number, { input: GeometryInput }>();
+        const materials = new Set<any>();
+        const lines: any[] = [];
+        scene.traverse?.((o: any) => {
+          if (!o.isMesh || isNonModelMesh(o) || !o.geometry?.attributes?.position) return;
+          (Array.isArray(o.material) ? o.material : [o.material]).forEach((m: any) => m && materials.add(m));
+          const known = byGeometry.get(o.geometry.id);
+          if (known) {
+            known.input.instances = (known.input.instances || 1) + 1;
+            return;
+          }
+          const attr = o.geometry.attributes.position;
+          let positions: ArrayLike<number>;
+          if (!attr.isInterleavedBufferAttribute && !attr.normalized && attr.itemSize === 3 && attr.array instanceof Float32Array) {
+            positions = attr.array;
+          } else {
+            const flat = new Float32Array(attr.count * 3);
+            for (let i = 0; i < attr.count; i++) {
+              flat[i * 3] = attr.getX(i);
+              flat[i * 3 + 1] = attr.getY(i);
+              flat[i * 3 + 2] = attr.getZ(i);
+            }
+            positions = flat;
+          }
+          byGeometry.set(o.geometry.id, { input: { positions, index: o.geometry.index?.array ?? null, instances: 1 } });
+        });
+        // Lines of the model itself, not the grid or measuring guides around it.
+        resolveAnimTargetObject(mv, 'root')?.traverse?.((o: any) => {
+          if (o.isLine && o.visible !== false && o.geometry?.attributes?.position) lines.push(o);
+        });
+        if (byGeometry.size === 0) return null;
+        const shapes = analyzeGeometries([...byGeometry.values()].map((g) => g.input));
+        return { ...shapes, textures: countTextures([...materials]), lines: countLineSegments(lines) };
+      };
+      {
+        let tries = 0;
+        const run = () => {
+          if (mvRef.current !== mv) return;
+          let readout: ReturnType<typeof readGeometry> = null;
+          try {
+            readout = readGeometry();
+          } catch (err) {
+            console.warn('Geometry readout failed:', err);
+            return;
+          }
+          if (readout) onGeometryStatsRef.current?.(readout);
+          else if (++tries < 8) window.setTimeout(run, 400);
+        };
+        window.setTimeout(run, 400);
+      }
+
       const firstCount = countSceneGeometry();
       reportStats(firstCount.triangles || totalPolygons, firstCount.calls);
       if (firstCount.triangles === 0) {
@@ -4290,7 +4461,7 @@ export const Stage: React.FC<StageProps> = ({
         showToast(isModelHidden ? 'All objects visible' : 'Model hidden');
       } else if (e.key === 'a' || e.key === 'A') {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
-        handleResetCamera();
+        handleResetCamera(true);
         showToast('Fit to view');
       }
     };
@@ -4443,7 +4614,7 @@ export const Stage: React.FC<StageProps> = ({
       label: 'Fit view',
       shortcut: 'A',
       action: () => {
-        handleResetCamera();
+        handleResetCamera(true);
         showToast('Fit to view');
       },
     },
@@ -5241,40 +5412,7 @@ export const Stage: React.FC<StageProps> = ({
               </div>
               <span className="btn btn-pri se-btn">Browse</span>
             </div>
-            {/* No file to hand? Start from a sample. */}
-            <div className="se-samples" aria-label="Sample models">
-              <div className="se-samples-label">( OR )</div>
-              <div className="se-samples-label">Try a Sample Models</div>
-              <div className="se-samples-row">
-                {SAMPLE_MODELS.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className={`se-sample ${loadingSample === s.id ? 'is-loading' : ''}`}
-                    disabled={!!loadingSample}
-                    title={`Open ${s.name}`}
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      if (!onImportFile || loadingSample) return;
-                      setLoadingSample(s.id);
-                      try {
-                        onImportFile(await sampleModelFile(s.id));
-                      } catch (err) {
-                        console.error('Sample model failed:', err);
-                        showToast('Could not load the sample');
-                      } finally {
-                        setLoadingSample(null);
-                      }
-                    }}
-                  >
-                    <span className="se-sample-img">
-                      {sampleThumbs.get(s.id) ? <img src={sampleThumbs.get(s.id)} alt="" draggable={false} /> : <BoxIcon size={22} />}
-                    </span>
-                    <span className="se-sample-name">{loadingSample === s.id ? 'Loading…' : s.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            {onImportFile && <RecentModels onPick={onImportFile} />}
             <input
               ref={stageFileInputRef}
               type="file"
@@ -5564,9 +5702,7 @@ export const Stage: React.FC<StageProps> = ({
                     {/* Optional Interactive CTA Button */}
                     {h.buttonText && (
                       <a
-                        href={h.buttonUrl || '#'}
-                        target={h.buttonUrl && h.buttonUrl.startsWith('http') ? '_blank' : '_self'}
-                        rel="noreferrer"
+                        {...hotspotLinkProps(h.buttonUrl)}
                         className="hs-card-btn"
                         style={{
                           display: 'block',
@@ -5583,7 +5719,7 @@ export const Stage: React.FC<StageProps> = ({
                           transition: 'opacity 0.15s ease',
                         }}
                         onClick={(e) => {
-                          if (!h.buttonUrl || h.buttonUrl === '#') {
+                          if (!safeLink(h.buttonUrl)) {
                             e.preventDefault();
                             showToast(`Action clicked: ${h.buttonText}`);
                           }
@@ -5858,7 +5994,7 @@ export const Stage: React.FC<StageProps> = ({
                 disabled={isPreviewMode}
                 onClick={() => {
                   if (isPreviewMode) return;
-                  handleResetCamera();
+                  handleResetCamera(true);
                 }}
               >
                 <Focus size={16} strokeWidth={1.75} />

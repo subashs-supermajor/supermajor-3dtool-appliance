@@ -279,6 +279,9 @@ export interface ReviewComment {
   }>;
 }
 
+/** Where a model goes in AR. */
+export type ArPlacement = 'Floor' | 'Table' | 'Wall' | 'Ceiling';
+
 export interface SceneConfig {
   scene: SceneSettings;
   lights: LightItem[];
@@ -299,7 +302,12 @@ export interface SceneConfig {
   animation: SceneAnimationConfig;
   camera?: VariantCameraState;
   ar: {
-    placement: 'Floor' | 'Table' | 'Wall';
+    /** Used only when the product type is "other" or unknown; see arPlacementOf. */
+    placement: ArPlacement;
+    /** Product type chosen in the AR panel (productTypes.ts); worked out from the names when unset. */
+    productType?: string;
+    /** Product type named by the parts inside the 3D file. */
+    partsType?: string;
     dims: {
       x: number;
       y: number;

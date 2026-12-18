@@ -23,9 +23,7 @@ const lazyNamed = <T extends Record<string, any>, K extends keyof T>(
 // Auth Pages
 const LoginPage = lazyNamed(() => import('./pages/auth/LoginPage'), 'LoginPage');
 const CreateAccountPage = lazyNamed(() => import('./pages/auth/CreateAccountPage'), 'CreateAccountPage');
-const VerifyEmailPage = lazyNamed(() => import('./pages/auth/VerifyEmailPage'), 'VerifyEmailPage');
 const ForgotPasswordPage = lazyNamed(() => import('./pages/auth/ForgotPasswordPage'), 'ForgotPasswordPage');
-const ResetPasswordPage = lazyNamed(() => import('./pages/auth/ResetPasswordPage'), 'ResetPasswordPage');
 const MfaVerifyPage = lazyNamed(() => import('./pages/auth/MfaVerifyPage'), 'MfaVerifyPage');
 
 // Super Admin Pages
@@ -78,31 +76,13 @@ export const App: React.FC = () => {
           </PublicRoute>
         }
       />
-      <Route
-        path="/create-account"
-        element={<CreateAccountPage />}
-      />
-      <Route
-        path="/create-account/:step"
-        element={<CreateAccountPage />}
-      />
-      <Route
-        path="/signup"
-        element={<CreateAccountPage />}
-      />
-      <Route
-        path="/signup/:step"
-        element={<CreateAccountPage />}
-      />
-      <Route
-        path="/onboarding"
-        element={
-          <CreateAccountPage initialStep="profile" />
-        }
-      />
-      <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/create-account" element={<CreateAccountPage />} />
+      {/* Old sign-up links. */}
+      {['/create-account/:step', '/signup', '/signup/:step', '/onboarding', '/verify-email'].map((path) => (
+        <Route key={path} path={path} element={<Navigate to="/create-account" replace />} />
+      ))}
+      <Route path="/reset-password" element={<Navigate to="/forgot-password" replace />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/mfa-verify" element={<MfaVerifyPage />} />
 
       {/* ── PUBLIC 3D PUBLISHED VIEWER ROUTES (NO AUTH REQUIRED) ── */}
@@ -118,7 +98,7 @@ export const App: React.FC = () => {
 
       {/* ── 3D STUDIO FULLSCREEN WORKSPACE ── */}
       <Route
-        path="/projects"
+        path="/projects/*"
         element={
           <ProtectedRoute>
             <StudioWorkspacePage />

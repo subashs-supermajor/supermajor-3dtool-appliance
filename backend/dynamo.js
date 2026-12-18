@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import {
   DynamoDBClient,
   PutItemCommand,
@@ -8,17 +7,15 @@ import {
   DescribeTableCommand,
 } from '@aws-sdk/client-dynamodb';
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb';
+import { DATA_DIR } from './env.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = join(__dirname, 'data');
 const SETTINGS_FILE = join(DATA_DIR, 'workspace-settings.json');
 
-const region = process.env.AWS_REGION || process.env.VITE_AWS_REGION || 'eu-north-1';
-const accessKeyId = process.env.AWS_ACCESS_KEY_ID || process.env.VITE_AWS_ACCESS_KEY_ID;
-const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY || process.env.VITE_AWS_SECRET_ACCESS_KEY;
+const region = process.env.AWS_REGION || 'eu-north-1';
+const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
+const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
 export const DYNAMO_TABLE =
   process.env.DYNAMODB_SETTINGS_TABLE ||
-  process.env.VITE_AWS_DYNAMODB_EXPERIENCES_TABLE ||
   'supermajor-ModelTracking';
 
 const hasCreds = Boolean(accessKeyId && secretAccessKey);

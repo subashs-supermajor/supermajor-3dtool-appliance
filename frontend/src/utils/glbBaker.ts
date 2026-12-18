@@ -27,6 +27,28 @@ export async function bakeGlbWithConfig(
     throw new Error('No scene found in GLB binary');
   }
 
+  // 0. A look built into the file (KHR_materials_variants). three.js neither shows
+  // nor exports these, so the chosen look's materials are put on the model itself.
+  const fileLook = (variant as VariantItem | undefined)?.fileVariant;
+  if (fileLook) {
+    const looks: Array<{ name: string }> = gltf.parser.json.extensions?.KHR_materials_variants?.variants || [];
+    const index = looks.findIndex((l) => l.name === fileLook);
+    const jobs: Promise<void>[] = [];
+    scene.traverse((obj: any) => {
+      const mappings: Array<{ material: number; variants: number[] }> =
+        obj.userData?.gltfExtensions?.KHR_materials_variants?.mappings || [];
+      const match = index >= 0 ? mappings.find((m) => m.variants.includes(index)) : undefined;
+      if (!match) return;
+      jobs.push(
+        gltf.parser.getDependency('material', match.material).then((material: THREE.Material) => {
+          obj.material = material;
+          gltf.parser.assignFinalMaterial(obj);
+        })
+      );
+    });
+    await Promise.all(jobs);
+  }
+
   // 1. If variant is strictly a color swatch (no distinct 3D model file and not default), tint single-material models
   const isColorOnlySwatch =
     variant &&

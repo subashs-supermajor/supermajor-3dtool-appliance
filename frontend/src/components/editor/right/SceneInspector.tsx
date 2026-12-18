@@ -20,11 +20,13 @@ const loadedBgSwatches = {
 
 import { FloorLookPicker } from './FloorLookPicker';
 interface SceneInspectorProps {
+  /** Turns the model file about the vertical axis; absent when there is no model. */
+  onTurnModel?: (degrees: number) => void;
   config: SceneConfig;
   onUpdateConfig: (updater: (prev: SceneConfig) => SceneConfig) => void;
 }
 
-export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdateConfig }) => {
+export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdateConfig, onTurnModel }) => {
   const [flyoutType, setFlyoutType] = useState<'env' | 'bg' | null>(null);
   const [flyoutTab, setFlyoutTab] = useState<'lib' | 'adj'>('lib');
   const [isBgDropdownOpen, setIsBgDropdownOpen] = useState(false);
@@ -131,6 +133,7 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
 
   const backdropColors = [
     '#FFFFFF',
+    '#FFFAEE',
     '#F1F0EE',
     '#EDEDED',
     '#D6D6D6',
@@ -354,11 +357,28 @@ export const SceneInspector: React.FC<SceneInspectorProps> = ({ config, onUpdate
           value={s.floorId}
           onChange={(floorId) => onUpdateConfig((c) => ({ ...c, scene: { ...c.scene, floorId } }))}
         />
-
         </div>
 
         {/* 2nd Group: Ground plane, Contact shadow, Wireframe, X-Ray */}
         <div>
+          {/* {onTurnModel && (
+            <div className="prow" style={{ borderBottom: 'none', padding: '10px 0' }}>
+              <span className="nm">Model front</span>
+              {[90, 180].map((deg) => (
+                <button
+                  key={deg}
+                  type="button"
+                  className="btn btn-sec"
+                  title={`Turn the model ${deg}°. Saved in the model itself.`}
+                  style={{ marginLeft: '6px', padding: '3px 8px', fontSize: '11.5px' }}
+                  onClick={() => onTurnModel(deg)}
+                >
+                  Turn {deg}°
+                </button>
+              ))}
+            </div>
+          )} */}
+
           <div className="prow" style={{ borderBottom: 'none', padding: '10px 0' }}>
             <span className="nm">Ground plane</span>
             <button

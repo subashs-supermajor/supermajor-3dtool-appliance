@@ -10,6 +10,8 @@ export interface GoogleUserProfile {
   picture?: string;
   email: string;
   email_verified: boolean;
+  /** Sent to our server, which asks Google who it belongs to. */
+  accessToken: string;
 }
 
 /**
@@ -67,8 +69,8 @@ export const triggerGoogleLogin = (): Promise<GoogleUserProfile> => {
                 if (!res.ok) {
                   throw new Error(`Failed to fetch Google user profile: ${res.statusText}`);
                 }
-                const profile: GoogleUserProfile = await res.json();
-                resolve(profile);
+                const profile = await res.json();
+                resolve({ ...profile, accessToken: tokenResponse.access_token });
               } catch (fetchErr: any) {
                 reject(fetchErr);
               }

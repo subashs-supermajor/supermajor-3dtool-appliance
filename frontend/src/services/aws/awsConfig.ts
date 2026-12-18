@@ -11,38 +11,15 @@ const STORAGE_KEYS = {
   MAX_UPLOAD_MB: 'aws_max_upload_size_mb',
 };
 
-// Credentials typed into System Settings are kept in memory for the connection
-// test only and are never written to the browser's storage. Ones saved there by
-// earlier versions are removed.
-let sessionCredentials: { accessKeyId: string; secretAccessKey: string } | null = null;
+// Keys saved here by earlier versions are removed. Only the server has AWS keys.
 try {
   localStorage.removeItem(STORAGE_KEYS.ACCESS_KEY_ID);
   localStorage.removeItem(STORAGE_KEYS.SECRET_ACCESS_KEY);
 } catch { }
 
-/** Uses these credentials until the page is reloaded; nothing is stored. */
-export const setSessionAwsCredentials = (accessKeyId: string, secretAccessKey: string): void => {
-  sessionCredentials =
-    accessKeyId.trim() && secretAccessKey.trim()
-      ? { accessKeyId: accessKeyId.trim(), secretAccessKey: secretAccessKey.trim() }
-      : null;
-};
-
+/** Where published files are read from. Nothing in here is secret. */
 export const getAwsConfig = (): AwsConfig => {
   const metaEnv = (import.meta as any).env || {};
-
-  // NOTE: never hardcode credentials here — anything in frontend code (including
-  // VITE_* env vars) ships to the browser. Publishing goes through the secure
-  // backend (backend/); these values only feed the SuperAdmin diagnostics panel.
-  let accessKeyId = (sessionCredentials?.accessKeyId || metaEnv.VITE_AWS_ACCESS_KEY_ID || '').trim();
-  let secretAccessKey = (sessionCredentials?.secretAccessKey || metaEnv.VITE_AWS_SECRET_ACCESS_KEY || '').trim();
-
-  // If Access Key ID and Secret Access Key were accidentally swapped in input/storage:
-  if (accessKeyId.length > 30 && (secretAccessKey.startsWith('AKIA') || secretAccessKey.startsWith('ASIA'))) {
-    const temp = accessKeyId;
-    accessKeyId = secretAccessKey;
-    secretAccessKey = temp;
-  }
 
   const region = (
     localStorage.getItem(STORAGE_KEYS.REGION) ||
@@ -81,8 +58,6 @@ export const getAwsConfig = (): AwsConfig => {
   );
 
   return {
-    accessKeyId: accessKeyId.trim(),
-    secretAccessKey: secretAccessKey.trim(),
     region: region.trim(),
     s3Bucket: s3Bucket.trim(),
     dynamoExperiencesTable: dynamoExperiencesTable.trim(),
@@ -122,21 +97,17 @@ export const getIamPolicyJson = (config?: Partial<AwsConfig>): string => {
   const bucketName = current.s3Bucket || 'spatialstudio-models-prod';
   const region = current.region || 'us-east-1';
   const expTable = current.dynamoExperiencesTable || 'experiences';
-  const assetTable = current.dynamoAssetsTable || 'experience-assets';
 
   const policy = {
     Version: '2012-10-17',
     Statement: [
       {
-        Sid: 'AllowListAndManageS3BucketObjects',
+        Sid: 'AllowPublishingToBucket',
         Effect: 'Allow',
         Action: [
           's3:PutObject',
           's3:GetObject',
-          's3:DeleteObject',
           's3:ListBucket',
-          's3:PutObjectAcl',
-          's3:GetBucketLocation',
         ],
         Resource: [
           `arn:aws:s3:::${bucketName}`,
@@ -144,20 +115,15 @@ export const getIamPolicyJson = (config?: Partial<AwsConfig>): string => {
         ],
       },
       {
-        Sid: 'AllowDynamoDbTableAccess',
+        Sid: 'AllowWorkspaceSettingsTable',
         Effect: 'Allow',
         Action: [
           'dynamodb:PutItem',
           'dynamodb:GetItem',
-          'dynamodb:UpdateItem',
-          'dynamodb:Query',
-          'dynamodb:Scan',
-          'dynamodb:DeleteItem',
           'dynamodb:DescribeTable',
         ],
         Resource: [
           `arn:aws:dynamodb:${region}:*:table/${expTable}`,
-          `arn:aws:dynamodb:${region}:*:table/${assetTable}`,
         ],
       },
     ],

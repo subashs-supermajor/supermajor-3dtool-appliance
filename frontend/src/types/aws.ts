@@ -49,37 +49,12 @@ export interface ExperienceRecord {
 }
 
 export interface AwsConfig {
-  accessKeyId: string;
-  secretAccessKey: string;
   region: string;
   s3Bucket: string;
   dynamoExperiencesTable: string;
   dynamoAssetsTable: string;
   cloudFrontDomain: string;
   maxUploadSizeMb: number;
-}
-
-export interface AwsTestResult {
-  s3Success: boolean;
-  s3LatencyMs?: number;
-  s3Message?: string;
-  dynamoSuccess: boolean;
-  dynamoLatencyMs?: number;
-  dynamoMessage?: string;
-}
-
-export interface S3PublishResult {
-  success: boolean;
-  bucket: string;
-  key: string;
-  folderName: string;
-  configUrl: string;
-  modelUrl: string;
-  cdnUrl?: string;
-  assetId: string;
-  experienceId: string;
-  publishedAt: string;
-  error?: string;
 }
 
 export interface WorkspaceSettingsRecord {

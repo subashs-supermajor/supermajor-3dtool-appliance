@@ -1,11 +1,6 @@
-﻿import { WorkspaceSettingsRecord } from '../../types/aws';
-import {
-  saveWorkspaceSettingsToDynamo,
-  getWorkspaceSettingsFromDynamo,
-} from '../aws/dynamoService';
-import { getAwsConfig } from '../aws/awsConfig';
-
-const PUBLISH_API_URL = ((import.meta as any).env?.VITE_PUBLISH_API_URL || '/api').replace(/\/+$/, '');
+import { WorkspaceSettingsRecord } from '../../types/aws';
+import { saveLocalWorkspaceSettings, getLocalWorkspaceSettings } from '../aws/localRecords';
+import { serverFetch } from './serverApi';
 
 export interface SaveSettingsResponse {
   success: boolean;
@@ -57,56 +52,10 @@ const readSharedSpecRules = async (): Promise<SpecRules | null> => {
   }
 };
 
-/**
- * Writes the shared rules file straight from the browser (no publish server).
- * A save older than the one already there is dropped: the newest save wins.
- */
-const writeSharedSpecRulesFromBrowser = async (patch: SpecRules, savedAt: string): Promise<boolean> => {
-  const { accessKeyId, secretAccessKey, region, s3Bucket } = getAwsConfig();
-  if (!accessKeyId || !secretAccessKey || !region || !s3Bucket) return false;
-  try {
-    // Loaded only when needed, so the AWS SDK isn't part of every page's start-up.
-    const { S3Client, PutObjectCommand, GetObjectCommand } = await import('@aws-sdk/client-s3');
-    const s3 = new S3Client({ region, credentials: { accessKeyId, secretAccessKey } });
-    let current: SpecRules = {};
-    try {
-      const got = await s3.send(new GetObjectCommand({ Bucket: s3Bucket, Key: SPEC_RULES_KEY }));
-      current = JSON.parse(await (got.Body as any).transformToString('utf-8')) || {};
-    } catch {
-      current = {};
-    }
-    if (current.updatedAt && current.updatedAt > savedAt) return true;
-    const rules = pickSpecRules(patch);
-    const next: SpecRules = {
-      ...current,
-      ...(rules.budgets ? { budgets: { ...(current.budgets || {}), ...rules.budgets } } : {}),
-      ...(rules.maxFileSize ? { maxFileSize: rules.maxFileSize } : {}),
-      ...(rules.studioName ? { studioName: rules.studioName } : {}),
-      updatedAt: savedAt,
-    };
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: s3Bucket,
-        Key: SPEC_RULES_KEY,
-        Body: JSON.stringify(next),
-        ContentType: 'application/json',
-        CacheControl: 'no-cache',
-      })
-    );
-    return true;
-  } catch (err) {
-    console.warn('[workspaceSettingsApi] shared spec rules save failed:', err);
-    return false;
-  }
-};
-
-/** Saves the shared rules through the server, or from the browser when the server can't. */
+/** Saves the shared rules through the server; null when they didn't reach the shared file. */
 const pushSpecRules = async (patch: SpecRules, savedAt: string): Promise<SaveSettingsResponse | null> => {
-  const rules = pickSpecRules(patch);
-  const backend = await postToServer({ ...rules, updatedAt: savedAt }, PLATFORM_SPEC_ID);
-  if (backend?.specRulesShared) return backend;
-  const shared = await writeSharedSpecRulesFromBrowser(rules, savedAt);
-  return shared ? { ...(backend || { success: true, settings: emptySettings(PLATFORM_SPEC_ID) }), specRulesShared: true } : null;
+  const backend = await postToServer({ ...pickSpecRules(patch), updatedAt: savedAt }, PLATFORM_SPEC_ID);
+  return backend?.specRulesShared ? backend : null;
 };
 
 /** Settings belong to one account: its id (or email), the same key the store uses. */
@@ -161,7 +110,7 @@ const postToServer = async (
   workspaceId: string
 ): Promise<SaveSettingsResponse | null> => {
   try {
-    const res = await fetch(`${PUBLISH_API_URL}/workspace-settings`, {
+    const res = await serverFetch('/workspace-settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...settings, workspaceId }),
@@ -243,7 +192,7 @@ export const workspaceSettingsApi = {
     await flushPending(workspaceId);
     const pending = readPending(workspaceId);
     try {
-      const res = await fetch(`${PUBLISH_API_URL}/workspace-settings?workspaceId=${encodeURIComponent(workspaceId)}`);
+      const res = await serverFetch(`/workspace-settings?workspaceId=${encodeURIComponent(workspaceId)}`);
       if (res.ok) {
         const data = await res.json();
         if (data && typeof data === 'object' && !data.error) {
@@ -255,7 +204,7 @@ export const workspaceSettingsApi = {
       console.warn('[workspaceSettingsApi] backend fetch error, using the local copy:', err);
     }
 
-    const fallback = await getWorkspaceSettingsFromDynamo(workspaceId);
+    const fallback = getLocalWorkspaceSettings(workspaceId);
     return fallback
       ? { ...emptySettings(workspaceId), ...fallback, ...(pending || {}), workspaceId }
       : { ...emptySettings(workspaceId), ...(pending || {}), workspaceId };
@@ -271,12 +220,12 @@ export const workspaceSettingsApi = {
       const rules: SpecRules = { ...pickSpecRules(readPendingSpec()?.rules), ...pickSpecRules(settings) };
       const shared = await pushSpecRules(rules, savedAt);
       // Keeps this browser's copy too (used when nothing else can be reached).
-      const clientResult = await saveWorkspaceSettingsToDynamo(settings, workspaceId);
+      const localCopy = saveLocalWorkspaceSettings(settings, workspaceId);
       writePendingSpec(shared ? null : { rules, savedAt });
       return {
         success: true,
-        settings: { ...clientResult.settings, ...rules },
-        dynamoSuccess: Boolean(shared?.dynamoSuccess || clientResult.dynamoSuccess),
+        settings: { ...localCopy, ...rules },
+        dynamoSuccess: Boolean(shared?.dynamoSuccess),
         specRulesShared: Boolean(shared),
         localOnly: !shared,
       };
@@ -286,25 +235,16 @@ export const workspaceSettingsApi = {
     const pending = readPending(workspaceId);
     const toSend = pending ? { ...pending, ...settings } : settings;
     const backendResult = await postToServer(toSend, workspaceId);
-    const clientResult = await saveWorkspaceSettingsToDynamo(settings, workspaceId);
+    const localCopy = saveLocalWorkspaceSettings(settings, workspaceId);
 
     if (backendResult) {
       writePending(workspaceId, null);
-      return {
-        ...backendResult,
-        dynamoSuccess: backendResult.dynamoSuccess || clientResult.dynamoSuccess,
-      };
+      return backendResult;
     }
 
     // The server didn't take it: keep it and send it again later.
-    if (!clientResult.dynamoSuccess) writePending(workspaceId, toSend);
-    return {
-      success: true,
-      settings: clientResult.settings,
-      dynamoSuccess: clientResult.dynamoSuccess,
-      warning: clientResult.error,
-      localOnly: !clientResult.dynamoSuccess,
-    };
+    writePending(workspaceId, toSend);
+    return { success: true, settings: localCopy, dynamoSuccess: false, localOnly: true };
   },
 
   /** Sends any save that is still waiting for the server. True when none is left. */

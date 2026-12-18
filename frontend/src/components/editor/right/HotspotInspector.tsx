@@ -1,3 +1,4 @@
+import { safeLink } from '../../../utils/safeLink';
 import React, { useRef, useState } from 'react';
 import { SceneConfig } from '../../../types';
 import { PinIcon, PlusIcon, TrashIcon, ImageIcon, TypeIcon, LinkIcon, UploadIcon } from '../../icons';
@@ -307,6 +308,11 @@ export const HotspotInspector: React.FC<HotspotInspectorProps> = ({
               style={inputStyle}
               onChange={(e) => updateH({ buttonUrl: e.target.value })}
             />
+            {h.buttonUrl?.trim() && !safeLink(h.buttonUrl) && (
+              <div role="alert" style={{ fontSize: '11px', color: 'var(--red)', marginTop: '4px' }}>
+                This link won't open. Use a web address (https://…), mailto: or tel:.
+              </div>
+            )}
           </div>
         )}
 

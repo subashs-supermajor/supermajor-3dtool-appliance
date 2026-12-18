@@ -11,8 +11,8 @@ Browser loads index.html
   └─ Loads model-viewer from Google CDN (script tag)
   └─ ReactDOM.createRoot()
        └─ BrowserRouter
-            └─ AuthProvider   (reads user/session from localStorage)
-                 └─ StoreProvider  (loads projects/models from localStorage + DynamoDB)
+            └─ AuthProvider   (asks the server who is signed in: GET /api/auth/me)
+                 └─ StoreProvider  (loads projects/models from localStorage)
                       └─ App      (route tree)
 ```
 
@@ -25,12 +25,13 @@ Browser loads index.html
 
 | Layer | What it stores | Location |
 |---|---|---|
-| **AuthContext** | Logged-in user, session token, role, permissions | `localStorage` (`super_major_auth_user`, `super_major_auth_session`) |
+| **AuthContext** | Logged-in user, role, permissions | Server session in an HttpOnly cookie (`sm_session`); a display copy in `localStorage` |
+| **Server accounts** | Sign-in accounts and password hashes | `backend/data/accounts.json`, or `AUTH_ACCOUNTS` on hosts without a disk |
 | **DatabaseService (`db`)** | All users, roles, audit logs, settings, invitations | `localStorage` (`super_major_db_*` keys) |
 | **StoreProvider** | Projects, models, scene configs, variants, hotspots, team members | `localStorage` + IndexedDB Blobs |
 | **ModelStorage** | GLB binary blobs for 3D models | IndexedDB (`modelStorage`) |
 | **AWS S3** | Published project JSONs, GLB files, AR page | S3 Bucket (remote cloud) |
-| **AWS DynamoDB** | Published project metadata / tracking | DynamoDB table |
+| **AWS DynamoDB** | Workspace settings | DynamoDB table |
 
 ---
 
@@ -39,39 +40,31 @@ Browser loads index.html
 ```
 /login  (PublicRoute — redirects away if already logged in)
   │
-  ├─ Email + Password → authApi.login()
-  │     ├─ Checks DatabaseService for user
-  │     ├─ Verifies bcrypt password hash
-  │     ├─ Checks account status (ACTIVE / SUSPENDED / LOCKED)
-  │     ├─ Records audit log (LOGIN_SUCCESS / LOGIN_FAILED)
-  │     └─ If MFA enabled → redirect to /mfa-verify
-  │           └─ verifyMfa() → TOTP code checked → session created
+  ├─ Email + Password → authApi.login() → POST /api/auth/login
+  │     ├─ Server checks the scrypt password hash and that the account is active
+  │     ├─ Limit: 10 failed sign-ins per 15 minutes
+  │     └─ If MFA enabled → redirect to /mfa-verify (checked in the browser only)
   │
-  ├─ Google SSO → loginWithGoogle() → profile matched to existing user
+  ├─ Google → POST /api/auth/google → server verifies the token with Google
+  │     └─ Only works for an email that already has an account
   │
-  └─ On success → setAuthSession(user, session) → localStorage
+  └─ On success → server sets the session cookie
         └─ Redirect based on role:
               SUPER_ADMIN  → /super-admin/dashboard
               ADMIN        → /admin/dashboard
               USER         → /projects?mode=editor&new=true  (3D Studio)
 ```
 
-### Registration (`/create-account`)
-```
-Step 1: Email + password (passwordPolicy validation)
-Step 2: Profile (name, job title, country)
-Step 3: Email verification (/verify-email → OTP)
-→ Account created in DatabaseService
-→ Audit log: REGISTER + EMAIL_VERIFIED
-→ Auto-login → redirect to studio
-```
+### Accounts
+New people create their own regular account at `/create-account`, then sign in; signing in
+without an account offers that page. Email addresses are not verified, and an address that
+already has published work needs an administrator. `ALLOW_SIGNUP=false` turns sign-up off.
+Administrators add accounts on the Users page, or with
+`npm run account -- add name@company.com --role ADMIN`.
 
 ### Password Reset
-```
-/forgot-password → sends reset token (stored in db)
-/reset-password  → verifies token → updates passwordHash
-→ Audit log: PASSWORD_RESET_SUCCESS
-```
+`/forgot-password` asks the user to contact their administrator, who sets a new password.
+Changing a password, role or status ends that user's existing sessions.
 
 ---
 
@@ -197,14 +190,15 @@ User clicks Publish (ShareInspector)
   ├─ 2. Compute SHA-256 of each model file
   │      └─ Only upload if not already on S3 (content-addressable)
   │
-  ├─ 3. Upload GLB binary to S3
-  │      └─ Path: tries secure backend first (POST /api/publish)
-  │           └─ Fallback: direct browser → S3 (if AWS keys configured)
+  ├─ 3. Upload GLB binary to S3 (sign-in required; own {username}/ folder only)
+  │      ├─ Small files: POST /api/publish/:projectId/asset
+  │      └─ Larger files: POST /api/publish/:projectId/upload-link → browser uploads
+  │           straight to S3 with that short-lived link (falls back to the server)
   │
-  ├─ 4. Upload project.json to S3
+  ├─ 4. POST /api/publish/:projectId → server writes project.json
   │      └─ Contains ALL models + full SceneConfigs + variant settings
   │
-  ├─ 5. Write metadata to DynamoDB
+  ├─ 5. Server updates projects/index.json
   │
   └─ 6. Update project.publicUrl + publishStatus in store
          └─ Share URL built: /{username}/{projectSlug} or /e/{projectId}
@@ -234,10 +228,10 @@ Public user visits /{username}/{projectSlug}/{modelSlug}
   ├─ AR Launch flow:
   │    ├─ getARCapability() — detect platform (iOS / Android / Desktop)
   │    ├─ iOS → model-viewer Quick Look AR (native .usdz support)
-  │    ├─ Android with WebXR → buildArPageUrl() → opens public/ar.html on HTTPS
-  │    └─ Android without WebXR → openSceneViewer() → Google Scene Viewer intent
+  │    ├─ Android → buildArPageUrl() → public/ar.html (fit check, variants)
+  │    └─ Ceiling products on iOS → not offered (Quick Look has no ceilings)
   │
-  └─ Track visit: publishedUrlVisitsApi.recordVisit() → DynamoDB (if logged in)
+  └─ Track visit: publishedUrlVisitsApi.recordVisit() → this browser (if logged in)
 ```
 
 ---
@@ -245,22 +239,30 @@ Public user visits /{username}/{projectSlug}/{modelSlug}
 ## 9. Mobile AR Page (`public/ar.html`)
 
 ```
-Served at: https://{s3-bucket}.s3.{region}.amazonaws.com/ar.html
-Deployed via: npm run s3:ar-page
+Served at: https://{your-site}/ar.html when the site is https (part of the build),
+           else https://{s3-bucket}.s3.{region}.amazonaws.com/ar.html
+           (upload it there with: npm run s3:ar-page -- --apply)
 
 ?file=   GLB model URL
 ?t=      Product title
 ?d=      Dimensions (22.6 × 49.4 × 38.2 cm)
-?w=1     Wall placement
-?back=   Back URL (returns to PublishedModelPage)
+?s=      The only place it can go: table, wall or ceiling (floor when left out)
+?up=1    At the top of the wall (an AC)
+?back=   Back URL (returns to PublishedModelPage, with the variant last shown in AR)
+#v= #a=  Variants (label, file, colour, picture, hidden parts) and the first one shown
 
 Flow:
   model-viewer loads the GLB
   → "Tap anywhere to see it in your room."
-  → User taps → activateAR() → WebXR session starts
-  → Fit-check AR: phone finds floor, ARCore depth measures space
-  → Model only appears where it fits (floor models)
-  → Wall models use model-viewer standard AR
+  → User taps → SmFitAr.start() → WebXR session starts
+  → Moving phone icon until the floor, table, wall or ceiling is found
+  → While aiming, ARCore depth measures the space: green box (fits) or red box + reason
+  → Tap: checked once more (tall models: "Tilt your phone up"), placed only where it fits
+  → Phones without depth: the shopper taps up to 4 edges of the space (width, height, depth)
+  → Variant icons swap the model in place; another size is checked again
+  → The product type fixes where a model goes (src/utils/productTypes.ts): worked out from its
+    name, corrected in the AR panel → Product type. Other surfaces are refused.
+  → Always true size: no pinch-to-resize. Nothing is placed unless the space was checked.
   → Back button → location.replace(back) → returns to product page
 ```
 
@@ -270,7 +272,7 @@ Flow:
 
 ### Super Admin
 ```
-/super-admin/settings  — AWS credentials, S3 bucket, DynamoDB, CloudFront
+/super-admin/settings  — S3/DynamoDB status and CloudFront (AWS keys live in backend/.env)
 /super-admin/users     — All users across all orgs; edit/suspend/delete
 /super-admin/admins    — Manage workspace admins
 /super-admin/roles     — Create/edit roles + granular permissions
@@ -290,15 +292,17 @@ Flow:
 ## 11. Key Infrastructure
 
 ```
-Backend (server/index.js — Node.js + Express)
-  POST /api/publish         → receives GLB + project.json → uploads to S3
-  GET  /api/published/:id   → fetches project.json from S3
-  POST /api/auth/*          → auth endpoints
-  GET  /api/settings        → workspace settings
+Backend (backend/index.js — Node.js + Express)
+  /api/auth/login, google, me, logout, password   → sign-in and session
+  /api/accounts                                   → manage accounts (admins)
+  POST /api/publish/:projectId (+ /asset, /upload-link) → publish to S3 (signed in)
+  GET  /api/published/:id                         → project.json (public)
+  /api/workspace-settings                         → workspace settings
+  GET  /api/diagnostics                           → S3/DynamoDB check (Super Admin)
 
 AWS Services Used
   S3           → stores GLB binaries, project.json, ar.html, thumbnails
-  DynamoDB     → stores published model metadata + URL visit tracking
+  DynamoDB     → stores workspace settings
   CloudFront   → optional CDN in front of S3
 
 Frontend Dev
@@ -312,7 +316,7 @@ Frontend Dev
 ## 12. Complete User Journey (End-to-End)
 
 ```
-1.  User registers  → /create-account → email verified → /projects
+1.  Admin creates the account → user signs in → /projects
 2.  Studio opens    → StudioWorkspacePage → Home view
 3.  New Project     → NewProjectModal → project created in state
 4.  Upload model    → drag GLB → saved to IndexedDB → shown in editor

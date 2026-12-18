@@ -19,3 +19,9 @@ vite.config.ts.timestamp-*
 # Private notes with credentials, and local test scratch — never commit
 role based work.txt
 scratch/
+
+# Accounts and the local copy of workspace settings
+backend/data/
+
+# Browser test output
+.playwright-mcp/

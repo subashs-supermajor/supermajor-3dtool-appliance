@@ -26,7 +26,8 @@ import { HelpMenu } from '../common/HelpMenu';
 import { NotificationBell } from '../common/NotificationBell';
 import { UserBadge } from '../common/UserBadge';
 import { SharePopover } from './SharePopover';
-import { configFingerprint } from '../../utils/versionSnapshot';
+import { configFingerprint, snapshotCfg, MAX_VERSIONS } from '../../utils/versionSnapshot';
+import { computeConfigChangeSummary } from '../../utils/versionDiff';
 import { partsNotShown } from '../../utils/sceneDisplay';
 import { useStore } from '../../state/store';
 import { useAuth } from '../../context/AuthContext';
@@ -164,38 +165,74 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, project.viewerModes]);
 
+  const viewerModesRef = useRef(viewerModes);
+  useEffect(() => {
+    viewerModesRef.current = viewerModes;
+  }, [viewerModes]);
+  // What the Share to Web switch should be, and what has actually been applied.
+  const desiredShareRef = useRef(isShareToWeb);
+  const appliedShareRef = useRef(isShareToWeb);
+  useEffect(() => {
+    desiredShareRef.current = Boolean(project.shareToWeb);
+    appliedShareRef.current = Boolean(project.shareToWeb);
+    // Only when another project opens: a publish can set the flag itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+  // Always the newest handlers, for work that runs after a render has passed.
+  const latestRef = useRef<{ handlePublish: (...a: any[]) => Promise<boolean>; isProjectPublished: boolean }>({
+    handlePublish: async () => false,
+    isProjectPublished: false,
+  });
+  const shareQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const enqueueShareTask = (task: () => Promise<void>) => {
+    shareQueueRef.current = shareQueueRef.current.then(task).catch((err) => {
+      console.error('[EditorHeader] Share update failed:', err);
+    });
+  };
+  const waitForPublishIdle = async () => {
+    while (publishingRef.current) await new Promise((r) => setTimeout(r, 80));
+    // Let the render after that publish land, so the latest handlers are in use.
+    await new Promise((r) => setTimeout(r, 0));
+  };
+
   const VIEWER_MODE_LABELS: Record<'viewer3d' | 'arView' | 'virtualTryOn', string> = {
     viewer3d: '3D Viewer',
     arView: 'AR View',
     virtualTryOn: 'Virtual Try On',
   };
 
-  const handleToggleViewerMode = async (key: 'viewer3d' | 'arView' | 'virtualTryOn', enabled: boolean) => {
-    const next = { ...viewerModes, [key]: enabled };
+  // The switches answer at once; saving them runs one step at a time, always
+  // with the latest choice. Otherwise two quick clicks could finish out of
+  // order, or a publish already running could overwrite the change.
+  const handleToggleViewerMode = (key: 'viewer3d' | 'arView' | 'virtualTryOn', enabled: boolean) => {
+    const next = { ...viewerModesRef.current, [key]: enabled };
     // Virtual Try On is hidden for now, so only these two count.
     if (!next.viewer3d && !next.arView) {
       showToast('At least one of 3D Viewer or AR View must stay on.');
       return;
     }
+    viewerModesRef.current = next;
     setViewerModesState(next);
     setProjectViewerModes(project.id, next);
-    // Already-live projects get this change straight away; otherwise it only
-    // takes effect the next time the project is published. This is just a
-    // display switch — nothing about the 3D files changes — so it patches the
-    // already-published project directly instead of running a full publish,
-    // which would needlessly re-bake and re-upload every model and variant.
-    if (isShareToWeb || isProjectPublished) {
-      const patched = await republishProjectMetadata(project.id, { viewerModes: next }, currentUser || undefined).catch(
+    showToast(`${VIEWER_MODE_LABELS[key]} ${enabled ? 'enabled' : 'disabled'}`);
+    const projectId = project.id;
+    enqueueShareTask(async () => {
+      await waitForPublishIdle();
+      const modes = viewerModesRef.current;
+      // Already-live projects get this change straight away; otherwise it only
+      // takes effect the next time the project is published. This is just a
+      // display switch, so it patches the published project directly instead of
+      // running a full publish that would re-bake and re-upload every model.
+      if (!(desiredShareRef.current || latestRef.current.isProjectPublished)) return;
+      const patched = await republishProjectMetadata(projectId, { viewerModes: modes }, currentUser || undefined).catch(
         (err) => {
           console.error('[EditorHeader] Could not save viewer settings:', err);
           return null;
         }
       );
-      // Nothing published yet to patch (shouldn't happen here, but a normal
-      // publish is the correct fallback if it does).
-      if (!patched) await handlePublish(false, { viewerModes: next });
-    }
-    showToast(`${VIEWER_MODE_LABELS[key]} ${enabled ? 'enabled' : 'disabled'}`);
+      // Nothing published yet to patch: a normal publish is the correct fallback.
+      if (!patched) await latestRef.current.handlePublish(false, { viewerModes: modes });
+    });
   };
 
   const isProjectPublished = Boolean(
@@ -497,7 +534,35 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
       lastPublishedKeyRef.current = publishKey;
       publishingRef.current = false;
       setIsPublishing(false);
-      showToast(isUpdate ? 'All changes updated on this link' : '✓ Project is now live and shareable.');
+      showToast(isUpdate ? 'Changes Updated' : 'Project is now live.');
+
+      // Every publish is recorded in Version History on its own, so the state that
+      // went live can be found and restored later without saving by hand.
+      if (publishCfg) {
+        const label = isUpdate ? 'Updated on web' : 'Published to web';
+        const author = [(currentUser as any)?.firstName, (currentUser as any)?.lastName].filter(Boolean).join(' ').trim() || 'You';
+        updateModel(model.id, (prev) => {
+          const base = prev.cfg || publishCfg;
+          const existing = base.versions || [];
+          const last = existing[0];
+          // Publishing the very same settings again right after doesn't add a copy.
+          if (last && last.name === label && configFingerprint(last.cfg) === configFingerprint(publishCfg)) return prev;
+          const changes = computeConfigChangeSummary(last?.cfg, publishCfg);
+          const entry = {
+            id: 'ver_pub_' + Date.now(),
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' }),
+            createdAt: Date.now(),
+            user: author,
+            name: label,
+            note: label,
+            description: changes.length ? changes.join(' · ') : label,
+            type: 'manual' as const,
+            changeSummary: changes.length ? changes : [label],
+            cfg: snapshotCfg(publishCfg),
+          };
+          return { ...prev, cfg: { ...base, versions: [entry, ...existing].slice(0, MAX_VERSIONS + 1) } };
+        });
+      }
     } catch (localErr: any) {
       console.error('[EditorHeader] Local publication failed:', localErr);
       showToast('Publishing failed. The project could not be saved locally.');
@@ -530,29 +595,41 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
     return true;
   };
 
-  const handleToggleShareToWeb = async (enabled: boolean) => {
-    if (isPublishing || publishingRef.current) return;
+  // The switch moves at once, even while a publish is running; the work behind
+  // it runs one step at a time and always ends at whatever was chosen last.
+  const handleToggleShareToWeb = (enabled: boolean) => {
+    desiredShareRef.current = enabled;
     setIsShareToWeb(enabled);
     setProjectShareToWeb(project.id, enabled);
-    if (enabled) {
-      const ok = await handlePublish(false);
-      if (!ok) {
-        // Publishing failed: nothing is live, so switch it back off.
-        setIsShareToWeb(false);
-        setProjectShareToWeb(project.id, false);
+    const projectId = project.id;
+    enqueueShareTask(async () => {
+      await waitForPublishIdle();
+      while (appliedShareRef.current !== desiredShareRef.current) {
+        if (desiredShareRef.current) {
+          const ok = await latestRef.current.handlePublish(false);
+          if (!ok) {
+            // Publishing failed: nothing is live, so switch it back off.
+            desiredShareRef.current = false;
+            setIsShareToWeb(false);
+            setProjectShareToWeb(projectId, false);
+            break;
+          }
+          appliedShareRef.current = true;
+        } else {
+          if (latestRef.current.isProjectPublished) {
+            await republishProjectMetadata(projectId, { shareToWeb: false }, currentUser || undefined).catch((err) => {
+              console.error('[EditorHeader] Could not sync Share to Web off:', err);
+            });
+          }
+          appliedShareRef.current = false;
+          // A publish that finished in the meantime may have switched it back on.
+          setIsShareToWeb(false);
+          setProjectShareToWeb(projectId, false);
+          showToast('Share to Web disabled');
+        }
+        await waitForPublishIdle();
       }
-    } else {
-      if (isProjectPublished) {
-        void republishProjectMetadata(
-          project.id,
-          { shareToWeb: false },
-          currentUser || undefined
-        ).catch((err) => {
-          console.error('[EditorHeader] Could not sync Share to Web off:', err);
-        });
-      }
-      showToast('Share to Web disabled');
-    }
+    });
   };
 
   const handleTogglePrivateRestrict = async (enabled: boolean) => {
@@ -585,6 +662,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
   const handleUpdateAllChanges = async () => {
     await handlePublish(false, {}, { skipIfUnchanged: true });
   };
+
+  latestRef.current = { handlePublish, isProjectPublished };
 
   const renderValidationChip = () => {
     if (validationStatus.errs > 0) {
@@ -812,9 +891,23 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
             >
               <PlayIcon size={14} />
             </button>
+            {/* <button
+              type="button"
+              className={`hdr-icon-btn ${selectedTarget?.t === 'ar' ? 'active' : ''}`}
+              title="AR: product type and placement"
+              aria-label="AR"
+              disabled={isPreviewMode}
+              onClick={() => {
+                if (isPreviewMode) return;
+                handleTargetClick({ t: 'ar' });
+              }}
+              onDoubleClick={handleResetToScene}
+            >
+              <span style={{ fontSize: '11px', fontWeight: 700, lineHeight: 1 }}>AR</span>
+            </button> */}
             <button
               type="button"
-              className={`hdr-icon-btn ${['version', 'ar', 'share', 'inspect'].includes(selectedTarget?.t || '') ? 'active' : ''}`}
+              className={`hdr-icon-btn ${['version', 'share', 'inspect'].includes(selectedTarget?.t || '') ? 'active' : ''}`}
               title="Version History & Delivery "
               disabled={isPreviewMode}
               onClick={() => {

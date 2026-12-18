@@ -76,7 +76,7 @@ export const ViewInspector: React.FC<ViewInspectorProps> = ({
           </div>
           <div>
             <h3>{v.name}</h3>
-            {/* <div className="t">Saved camera</div> */}
+            <div className="t">Camera Settings</div>
           </div>
         </div>
         {/* <button

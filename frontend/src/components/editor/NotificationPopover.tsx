@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
 import { db } from '../../services/db/database';
 import { UserNotification } from '../../types/invitation';
 import { useAuth } from '../../context/AuthContext';
@@ -194,21 +195,31 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
           </div>
         ) : (
           notifications.slice(0, 30).map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              className={`notif-item ${!n.read ? 'notif-item--unread' : ''}`}
-              onClick={() => {
-                if (!n.read) db.markNotificationRead(n.id);
-              }}
-            >
-              <div className="notif-item__top">
-                <span className="notif-item__tag">{typeLabel(n.type)}</span>
-                <span className="notif-item__time">{formatLastWorked(n.createdAt)}</span>
-              </div>
-              <div className="notif-item__title">{n.title}</div>
-              <div className="notif-item__msg">{n.message}</div>
-            </button>
+            <div key={n.id} className="notif-row">
+              <button
+                type="button"
+                className={`notif-item ${!n.read ? 'notif-item--unread' : ''}`}
+                onClick={() => {
+                  if (!n.read) db.markNotificationRead(n.id);
+                }}
+              >
+                <div className="notif-item__top">
+                  <span className="notif-item__tag">{typeLabel(n.type)}</span>
+                  <span className="notif-item__time">{formatLastWorked(n.createdAt)}</span>
+                </div>
+                <div className="notif-item__title">{n.title}</div>
+                <div className="notif-item__msg">{n.message}</div>
+              </button>
+              <button
+                type="button"
+                className="notif-item__remove"
+                aria-label={`Remove notification: ${n.title}`}
+                title="Remove"
+                onClick={() => db.removeNotification(n.id)}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
           ))
         )}
       </div>

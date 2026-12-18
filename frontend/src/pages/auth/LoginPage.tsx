@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { X } from 'lucide-react';
 import { AuthLayout } from '../../components/auth/AuthLayout';
 import { PasswordInput } from '../../components/auth/PasswordInput';
 import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../state/store';
-import { db } from '../../services/db/database';
 import { AlertTriangleIcon, AlertCircleIcon, MailIcon, ArrowRightIcon } from '../../components/icons';
 import { triggerGoogleLogin } from '../../services/auth/googleAuth';
 import { clearStudioSession, getPostAuthRedirect } from '../../utils/authRedirect';
@@ -30,38 +30,33 @@ const GoogleIcon: React.FC = () => (
   </svg>
 );
 
-const GitHubIcon: React.FC = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" className="auth-social-icon">
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-    />
-  </svg>
-);
-
 export const LoginPage: React.FC = () => {
   const { login, loginWithGoogle, isLoading } = useAuth();
   const { showToast } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [email, setEmail] = useState('');
+  // Coming from the sign-up page: the email is filled in; the password is typed.
+  const signedUp = location.state as { email?: string; created?: boolean } | null;
+  const [email, setEmail] = useState(signedUp?.email || '');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // The address that has no account yet, so the message can offer to create it.
+  const [noAccountFor, setNoAccountFor] = useState<string | null>(null);
+  const [createdNotice, setCreatedNotice] = useState(Boolean(signedUp?.created));
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   const queryParams = new URLSearchParams(location.search);
   const returnUrl = queryParams.get('returnUrl');
-  const sessionExpired = queryParams.get('expired') === 'true';
-
-  const [isNewUserEmail, setIsNewUserEmail] = useState(false);
+  const [expiredClosed, setExpiredClosed] = useState(false);
+  const sessionExpired = queryParams.get('expired') === 'true' && !expiredClosed;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-    setIsNewUserEmail(false);
+    setNoAccountFor(null);
+    setCreatedNotice(false);
 
     if (!email.trim()) {
       setErrorMessage('Please enter your email address.');
@@ -72,50 +67,35 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    const trimmedEmail = email.trim().toLowerCase();
-    const existingUser = db.getUserByEmail(trimmedEmail);
-
-    if (!existingUser) {
-      setErrorMessage(`No account found for "${trimmedEmail}". If you are new to Super Major, create an account to get started.`);
-      setIsNewUserEmail(true);
-      return;
-    }
-
-    const res = await login(trimmedEmail, password, rememberMe);
+    const res = await login(email.trim().toLowerCase(), password, rememberMe);
     if (res.success) {
       showToast('Welcome back to Super Major');
       clearStudioSession();
-      navigate(getPostAuthRedirect(existingUser.roleType, returnUrl), { replace: true });
+      navigate(getPostAuthRedirect(res.user?.roleType, returnUrl), { replace: true });
     } else if (res.requiresMfa && res.mfaUserId) {
       navigate(`/mfa-verify?userId=${res.mfaUserId}`);
     } else {
       setErrorMessage(res.error || 'Authentication failed. Please try again.');
+      if (res.errorCode === 'NO_ACCOUNT') setNoAccountFor(email.trim().toLowerCase());
     }
   };
 
   const handleGoogleLogin = async () => {
     setErrorMessage(null);
-    setIsNewUserEmail(false);
+    setNoAccountFor(null);
+    setCreatedNotice(false);
     setIsGoogleLoading(true);
     try {
       showToast('Connecting with Google…');
       const profile = await triggerGoogleLogin();
-      const existingUserBefore = profile?.email ? db.getUserByEmail(profile.email.trim().toLowerCase()) : null;
-      const isBrandNew = !existingUserBefore;
-
       const res = await loginWithGoogle(profile);
       if (res.success && res.user) {
-        if (isBrandNew || !res.user.jobTitle || res.user.jobTitle === 'Creator') {
-          showToast(`Welcome to Super Major! Let's complete your profile.`);
-          navigate('/create-account/profile');
-          return;
-        }
-
         showToast(`Welcome, ${res.user.firstName || 'Creator'}!`);
         clearStudioSession();
         navigate(getPostAuthRedirect(res.user.roleType, returnUrl), { replace: true });
       } else {
         setErrorMessage(res.error || 'Google authentication failed.');
+        if (res.errorCode === 'NO_ACCOUNT') setNoAccountFor(profile.email.toLowerCase());
       }
     } catch (err: any) {
       const msg = err?.message || 'Google sign-in was cancelled or failed.';
@@ -130,13 +110,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleGitHubLogin = () => {
-    setErrorMessage(null);
-    showToast('Connecting with GitHub…');
-    // For demo/prototype flow, direct to account registration or fast-track creator login
-    navigate(`/create-account?social=github`);
-  };
-
   return (
     <AuthLayout
       title="Welcome back"
@@ -146,26 +119,38 @@ export const LoginPage: React.FC = () => {
         <div className="auth-alert warning">
           <AlertTriangleIcon size={16} />
           <span>Your session has expired. Please sign in again to continue.</span>
+          <button type="button" className="auth-alert__close" aria-label="Close message" title="Close" onClick={() => setExpiredClosed(true)}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {createdNotice && (
+        <div className="auth-alert success" role="status">
+          <span>Account created. Enter your password to sign in.</span>
+          <button type="button" className="auth-alert__close" aria-label="Close message" title="Close" onClick={() => setCreatedNotice(false)}>
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
       )}
 
       {errorMessage && (
-        <div className="auth-alert error" role="alert" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-            <AlertCircleIcon size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-            <span>{errorMessage}</span>
-          </div>
-          {isNewUserEmail && (
-            <div style={{ paddingLeft: '24px' }}>
-              <Link
-                to={`/create-account?email=${encodeURIComponent(email.trim().toLowerCase())}`}
-                className="auth-link"
-                style={{ fontWeight: 600, fontSize: '12px' }}
-              >
-                &rarr; Create an account with this email
-              </Link>
-            </div>
-          )}
+        <div className="auth-alert error" role="alert">
+          <AlertCircleIcon size={16} />
+          <span>
+            {errorMessage}
+            {noAccountFor && (
+              <>
+                {' '}
+                <Link to="/create-account" state={{ email: noAccountFor }} className="auth-forgot-link">
+                  Create account
+                </Link>
+              </>
+            )}
+          </span>
+          <button type="button" className="auth-alert__close" aria-label="Close message" title="Close" onClick={() => setErrorMessage(null)}>
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
       )}
 
@@ -243,27 +228,16 @@ export const LoginPage: React.FC = () => {
           <GoogleIcon />
           <span>{isGoogleLoading ? 'Signing in with Google…' : 'Continue with Google'}</span>
         </button>
-
-        <button
-          type="button"
-          className="btn-social-auth"
-          onClick={handleGitHubLogin}
-          disabled={isLoading}
-        >
-          <GitHubIcon />
-          <span>Continue with GitHub</span>
-        </button>
       </div>
 
-      {/* Footer Switch Prompt */}
-      {db.getSettings().security.allowRegistration && (
-        <div className="auth-card-footer">
-          <span>Don't have an account?</span>
-          <Link to="/create-account" className="auth-coral-link">
-            Sign up
+      <div className="auth-card-footer">
+        <span>
+          Need an account?{' '}
+          <Link to="/create-account" state={{ email: email.trim() }} className="auth-forgot-link">
+            Create one
           </Link>
-        </div>
-      )}
+        </span>
+      </div>
     </AuthLayout>
   );
 };

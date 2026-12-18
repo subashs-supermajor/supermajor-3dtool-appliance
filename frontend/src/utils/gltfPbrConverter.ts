@@ -225,3 +225,50 @@ export async function convertGltfPbrIfNeeded(input: ArrayBuffer | Blob): Promise
   const rebuilt = rebuildGlb(json, binChunk);
   return { blob: new Blob([rebuilt], { type: 'model/gltf-binary' }), converted: true };
 }
+
+/** Name of the node this app puts above a file's own roots to turn it. */
+const TURN_NODE = 'sm_turn';
+
+/**
+ * Turns the model inside a .glb about the vertical axis, so a file made facing
+ * the wrong way is right everywhere it is shown (editor, cards, published page,
+ * AR). Only the node tree changes; geometry and textures are copied through.
+ * Returns null when the input is not a readable .glb.
+ */
+export async function turnGlb(input: ArrayBuffer | Blob, degrees: number): Promise<Blob | null> {
+  const buffer = input instanceof Blob ? await input.arrayBuffer() : input;
+  if (buffer.byteLength < 20 || new DataView(buffer).getUint32(0, true) !== GLB_MAGIC) return null;
+
+  let json: any = null;
+  let binChunk: Uint8Array | null = null;
+  for (let offset = 12; offset + 8 <= buffer.byteLength; ) {
+    const header = new DataView(buffer, offset, 8);
+    const length = header.getUint32(0, true);
+    const type = header.getUint32(4, true);
+    const start = offset + 8;
+    if (start + length > buffer.byteLength) return null;
+    if (type === CHUNK_TYPE_JSON) {
+      try {
+        json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, start, length)));
+      } catch {
+        return null;
+      }
+    } else if (type === CHUNK_TYPE_BIN && !binChunk) {
+      binChunk = new Uint8Array(buffer.slice(start, start + length));
+    }
+    offset = start + length;
+  }
+  if (!json?.nodes?.length || !json.scenes?.length) return null;
+
+  for (const scene of json.scenes) {
+    if (!scene.nodes?.length) continue;
+    const only = scene.nodes.length === 1 ? json.nodes[scene.nodes[0]] : null;
+    // Turned before: add to that turn instead of stacking another node.
+    const turn = only?.name === TURN_NODE ? only : { name: TURN_NODE, children: scene.nodes };
+    if (turn !== only) scene.nodes = [json.nodes.push(turn) - 1];
+    const before = turn.rotation ? 2 * Math.atan2(turn.rotation[1], turn.rotation[3]) : 0;
+    const half = (before + (degrees * Math.PI) / 180) / 2;
+    turn.rotation = [0, Math.sin(half), 0, Math.cos(half)];
+  }
+  return toBlob(rebuildGlb(json, binChunk));
+}

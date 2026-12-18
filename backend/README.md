@@ -13,6 +13,8 @@ cp backend/.env.example backend/.env
 ```
 
 `backend/.env` is loaded no matter which directory you start the process from.
+Accounts and sign-in: see [Accounts](../README.md#accounts).
+
 The IAM user needs `s3:PutObject`, `s3:GetObject`, `s3:ListBucket` on the bucket
 (the SuperAdmin → Cloud S3 page prints a ready policy).
 
@@ -44,21 +46,16 @@ Deploy to any Node host (Render, Railway, Fly, a VM, a container):
 |----------------|-----------------------------------------|
 | Build command  | `npm ci && npm run build`               |
 | Start command  | `npm start`                             |
-| Env vars       | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_BUCKET`, `S3_PUBLIC_BASE_URL` (+ `PORT` if the host doesn't inject one) |
+| Env vars       | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_BUCKET`, `S3_PUBLIC_BASE_URL`, `AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `TRUST_PROXY` (+ `PORT` if the host doesn't inject one) |
 
 Then point your domain / static site at this service (or serve everything from
 it). If you keep a separate frontend host, set that build's
-`VITE_PUBLISH_API_URL=https://this-service/api` and add the frontend origin to
-`cors()` — otherwise nothing else is required.
+`VITE_PUBLISH_API_URL=https://this-service/api` and set `ALLOWED_ORIGINS` here to the
+frontend's address.
 
 ## Endpoints
 
-| Method | Path                            | Purpose                                              |
-|--------|---------------------------------|-----------------------------------------------------|
-| GET    | `/api/health`                   | readiness + `{ configured }`                         |
-| POST   | `/api/publish/:projectId/asset` | multipart `file` + `hash` → uploads if new (dedup)   |
-| POST   | `/api/publish/:projectId`       | body = complete `project.json` → writes to S3        |
-| GET    | `/api/published/:id`            | returns `project.json` (`:id` = project **or** model id) |
+See [Backend](../README.md#backend) in the main README.
 
 ## S3 layout
 

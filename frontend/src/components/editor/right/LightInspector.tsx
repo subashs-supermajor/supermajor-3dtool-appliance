@@ -59,7 +59,7 @@ export const LightInspector: React.FC<LightInspectorProps> = ({
             </div>
             <div>
               <h3>{light.name}</h3>
-              <div className="t">Image-based light</div>
+              <div className="t">Environment Settings</div>
             </div>
           </div>
         </div>

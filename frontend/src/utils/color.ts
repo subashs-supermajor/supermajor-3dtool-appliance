@@ -117,6 +117,7 @@ export function isGradientDark(gradient: string): boolean {
 // Common color dictionary for resolving friendly color names
 const COLOR_PALETTE: { name: string; hex: string; r: number; g: number; b: number }[] = [
   { name: 'White', hex: '#FFFFFF', r: 255, g: 255, b: 255 },
+  { name: 'Cream', hex: '#FFFAEE', r: 255, g: 250, b: 238 },
   // { name: 'Soft Gray', hex: '#F1F0EE', r: 241, g: 240, b: 238 },
   { name: 'Light Gray', hex: '#EDEDED', r: 237, g: 237, b: 237 },
   { name: 'Silver', hex: '#D6D6D6', r: 214, g: 214, b: 214 },

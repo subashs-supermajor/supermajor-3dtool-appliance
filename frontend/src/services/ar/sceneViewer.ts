@@ -1,65 +1,75 @@
-/**
- * Open Android's AR viewer (Google Scene Viewer) with a chosen model file.
- *
- * model-viewer can launch Scene Viewer too, but only with the file the 3D
- * viewer is showing. Heavy models need their lighter AR copy instead (see
- * arOptimize.ts), so pages launch it directly. The intent mirrors the one
- * model-viewer builds; the model URL must be a plain https address.
- */
+/** Links to the AR page (public/ar.html) and the model files it shows. */
 import type { PublishedModel } from '../publishService';
-
-export interface SceneViewerOptions {
-  title?: string;
-  /** Hang the model on a wall instead of the floor. */
-  wall?: boolean;
-}
-
-export const buildSceneViewerIntent = (fileUrl: string): string => {
-  // The AR viewer inside Google Play Services for AR. It only answers the 1.0
-  // address with its plain options (as fibbl.com opens it); 1.2 is the Google
-  // app's, which crashes on some phones ("Google keeps stopping"). If the app
-  // is missing, Android comes back to this page.
-  const fallback = typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
-  return (
-    `intent://arvr.google.com/scene-viewer/1.0?mode=ar_preferred&file=${encodeURIComponent(fileUrl)}` +
-    '#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;' +
-    `S.browser_fallback_url=${encodeURIComponent(fallback)};end;`
-  );
-};
+import type { ArPlacement } from '../../types';
 
 /**
  * Where the AR page (public/ar.html) is served over https. Chrome only runs AR
- * inside https pages (WebXR). On an S3 website host (plain http only) that is
- * the same bucket's https address, where the site build already put ar.html;
- * the files bucket's CORS rules must allow that origin. Elsewhere it is the
- * model file's own https address (upload it there with `npm run s3:ar-page`).
+ * inside https pages (WebXR). An https site serves its own copy. On an S3
+ * website host (plain http only) it is the same bucket's https address, where
+ * the site build already put ar.html; the files bucket's CORS rules must allow
+ * that origin. Elsewhere it is the model file's own https address (upload it
+ * there with `npm run s3:ar-page`).
  */
 const arPageOrigin = (fileUrl: string): string => {
+  if (typeof window !== 'undefined' && window.location.protocol === 'https:') return window.location.origin;
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
   const site = /^([^.]+)\.s3-website[.-]([a-z0-9-]+)\.amazonaws\.com$/i.exec(host);
   return site ? `https://${site[1]}.s3.${site[2]}.amazonaws.com` : new URL(fileUrl).origin;
 };
 
-/** The AR page for Android, with the model file and its settings. */
-export const buildArPageUrl = (fileUrl: string, opts: SceneViewerOptions & { back?: string; size?: string; orbit?: string } = {}): string => {
+/** One choice in the AR page's variant row. */
+export interface ArPageVariant {
+  id: string;
+  label: string;
+  /** https address of this variant's own model file. */
+  file: string;
+  hex?: string;
+  image?: string;
+  /** Parts hidden or deleted in the editor; they are still in the file. */
+  hidden?: string[];
+}
+
+export interface ArPageOptions {
+  title?: string;
+  /** Where the model goes; the floor when left out. */
+  placement?: ArPlacement;
+  /** Goes at the top of the wall (an AC). */
+  high?: boolean;
+  back?: string;
+  size?: string;
+  orbit?: string;
+  variants?: ArPageVariant[];
+  activeVariantId?: string;
+}
+
+const isHttps = (url?: string): url is string => /^https:\/\//i.test(url || '');
+
+/**
+ * The AR page for Android, with the model file and its settings. The variants
+ * go after the # so a long list never makes the request address too long.
+ */
+export const buildArPageUrl = (fileUrl: string, opts: ArPageOptions = {}): string => {
   const page = new URL('/ar.html', arPageOrigin(fileUrl));
   page.searchParams.set('file', fileUrl);
   if (opts.title) page.searchParams.set('t', opts.title.slice(0, 120));
   if (opts.size) page.searchParams.set('d', opts.size);
   if (opts.orbit) page.searchParams.set('o', opts.orbit);
-  if (opts.wall) page.searchParams.set('w', '1');
+  if (opts.placement && opts.placement !== 'Floor') page.searchParams.set('s', opts.placement.toLowerCase());
+  if (opts.high) page.searchParams.set('up', '1');
   if (opts.back) page.searchParams.set('back', opts.back);
+  const variants = (opts.variants || []).filter((v) => isHttps(v.file)).slice(0, 30);
+  if (variants.length) {
+    const list = variants.map((v) => ({
+      i: v.id,
+      l: v.label.slice(0, 60),
+      f: v.file,
+      ...(v.hex ? { c: v.hex } : {}),
+      ...(isHttps(v.image) ? { p: v.image } : {}),
+      ...(v.hidden?.length ? { h: v.hidden } : {}),
+    }));
+    page.hash = new URLSearchParams({ a: opts.activeVariantId || '', v: JSON.stringify(list) }).toString();
+  }
   return page.href;
-};
-
-export const openSceneViewer = (fileUrl: string) => {
-  // A link in the page, clicked during the tap, like model-viewer's own launcher.
-  const a = document.createElement('a');
-  a.href = buildSceneViewerIntent(fileUrl);
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
 };
 
 /**

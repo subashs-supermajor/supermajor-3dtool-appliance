@@ -7,6 +7,7 @@
  * sample is flagged `isSample` so the UI labels it "Demo".
  */
 import type { PublishedProject } from '../publishService';
+import { arPlacementOf } from '../../utils/productTypes';
 import type { ClearanceSpec, FitProduct } from './fitCheck';
 import { ProductDimensionsCm, isValidDimensions, metresToDimensions } from './dimensions';
 import type { ProceduralModelKind } from './proceduralModels';
@@ -162,7 +163,7 @@ export const productFromPublishedProject = (
     clearance: overrides.clearance,
     variants,
     model: { src: model.assets.base.url, arSrc: model.assets.ar?.url },
-    placement: cfg?.ar?.placement === 'Wall' ? 'wall' : 'floor',
+    placement: arPlacementOf(cfg, model.name, pub.name) === 'Wall' ? 'wall' : 'floor',
     isSample: false,
   };
 };

@@ -6,35 +6,27 @@
  * binaries that aren't already there (content-addressed by sha-256).
  * PublishedModelPage reads that project.json back as the sole source of truth.
  *
- * Two upload paths, tried in this order:
- *   1. the secure backend (backend/index.js) — AWS creds stay server-side;
- *   2. direct browser → S3 — only when no backend is reachable AND AWS keys are
- *      configured (SuperAdmin → Cloud S3). Less ideal, but keeps publishing
- *      working on a static/frontend-only deployment.
+ * Uploads go through the server (backend/), which checks who is publishing and
+ * holds the AWS keys. Large models are sent straight to the bucket with a one-time
+ * link from the server.
  */
-import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { ProjectItem, SceneConfig, PublishStatus, ModelItem } from '../types';
 import { DEFAULT_SAVED_VIEWS } from '../state/store';
 import { getModelFile, saveJSONRecord, getJSONRecord, saveModelFile, getOrRestoreLiveBlobUrl } from './db/modelStorage';
 import { db } from './db/database';
 import { getAwsConfig } from './aws/awsConfig';
+import { API_BASE, serverFetch } from './api/serverApi';
 import { sha256Hex } from '../utils/sha256';
 import { slugify, sanitizeUsername, resolveUniqueSlug, getPublicProjectUrl, getPublishedModelSlugs } from '../utils/slugify';
 
 export { getPublishedModelSlugs };
 import { bakeGlbWithConfig } from '../utils/glbBaker';
-
-const API_BASE = ((import.meta as any).env?.VITE_PUBLISH_API_URL || '/api').replace(/\/+$/, '');
+import { getEffectiveVariantSettings } from '../utils/variantIsolation';
 
 export function isStaticS3Website(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname || '';
   return host.includes('.s3-website') || host.includes('.s3.amazonaws.com');
-}
-
-export function canPublishToS3(): boolean {
-  const { accessKeyId, secretAccessKey, region, s3Bucket } = getAwsConfig();
-  return Boolean(accessKeyId && secretAccessKey && region && s3Bucket);
 }
 
 /** Public HTTPS base used to build / read published asset URLs. */
@@ -76,12 +68,6 @@ function s3PublicBase(): string {
     return `https://${cfg.s3Bucket}.s3.${cfg.region}.amazonaws.com`;
   }
   return '';
-}
-
-function browserS3Client(): S3Client | null {
-  const { accessKeyId, secretAccessKey, region } = getAwsConfig();
-  if (!accessKeyId || !secretAccessKey || !region) return null;
-  return new S3Client({ region, credentials: { accessKeyId, secretAccessKey } });
 }
 
 /** Old key scheme (projectId-scoped) — kept only to read back projects published before the
@@ -430,40 +416,12 @@ export function nextVersion(prev?: string): string {
 // ---------------------------------------------------------------------------
 
 /**
- * Reserved index.json entry: account email → that account's username folder
- * in the bucket. Usernames live in each browser's local account store, so the
- * same person can get a different one on another device; the bucket's record
- * is what keeps all of their projects under one folder.
+ * The bucket folder a NEW project of this account is published to. The server
+ * gives every account its own (see pickUsername in backend/accounts.js) and
+ * refuses any other.
  */
-export const OWNERS_INDEX_KEY = '__owners__';
-
-const normEmail = (email?: string | null) => (email || '').trim().toLowerCase();
-
-/** The username folder a NEW project of this account should be published to. */
-export function resolveOwnerFolder(
-  currentUser: { email?: string; username?: string } | undefined,
-  index: Record<string, any>
-): string {
-  const owners: Record<string, string> = (index && index[OWNERS_INDEX_KEY]) || {};
-  const email = normEmail(currentUser?.email);
-  if (email && owners[email]) return owners[email];
-
-  const base = sanitizeUsername(currentUser?.username || (email ? email.split('@')[0] : '') || 'supermajor');
-  // Never put a second account's projects into a folder another email already owns.
-  const ownedByOther = (folder: string) => Object.entries(owners).some(([e, f]) => f === folder && e !== email);
-  let candidate = base;
-  let n = 2;
-  while (ownedByOther(candidate)) candidate = `${base}-${n++}`;
-  return candidate;
-}
-
-/** Record which account owns `folder` (first claim wins; existing claims are kept). */
-export function claimOwnerFolder(index: Record<string, any>, email: string | undefined, folder: string | undefined) {
-  const e = normEmail(email);
-  if (!e || !folder) return;
-  const owners: Record<string, string> = (index[OWNERS_INDEX_KEY] ||= {});
-  if (!owners[e]) owners[e] = folder;
-}
+export const resolveOwnerFolder = (currentUser?: { email?: string; username?: string }): string =>
+  sanitizeUsername(currentUser?.username || currentUser?.email?.split('@')[0]);
 
 /** Read existing projects/index.json from S3 or local storage */
 export async function fetchPublishedIndex(): Promise<Record<string, string>> {
@@ -548,7 +506,7 @@ async function serializeProject(
     throw new PublishError(
       'MISSING_ASSET',
       target
-        ? `The 3D file for model "${target.name}" could not be found. Open it in the editor once, then publish again.`
+        ? `3D model "${target.name}" is missing. Please import it.`
         : 'This project has no models to publish.'
     );
   }
@@ -583,7 +541,7 @@ async function serializeProject(
   }
 
   const ownerUsername =
-    project.ownerUsername || previousFolder?.ownerUsername || resolveOwnerFolder(currentUser, existingIndex);
+    project.ownerUsername || previousFolder?.ownerUsername || resolveOwnerFolder(currentUser);
 
   // If the project already has an assigned projectSlug, preserve it — never
   // re-run resolveUniqueSlug on updates (that's an initial-publish-only step).
@@ -688,7 +646,7 @@ async function serializeProject(
     } else {
       throw new PublishError(
         'MISSING_ASSET',
-        `The 3D file for model "${m.name}" could not be found. Open it in the editor once, then publish again.`
+        `3D model "${m.name}" is missing. Please import it.`
       );
     }
 
@@ -712,9 +670,10 @@ async function serializeProject(
 
       if (variantSourceBlob) {
         try {
+          // This variant's own materials, as the 3D viewer resolves them.
           const bakedVariantBlob = await bakeGlbWithConfig(
             variantSourceBlob,
-            publishedCfg.materials,
+            getEffectiveVariantSettings(publishedCfg, v.id).materials,
             v
           );
           const h = await sha256Hex(bakedVariantBlob);
@@ -905,287 +864,121 @@ export async function createPublishedSnapshot(
 
 // ---------------------------------------------------------------------------
 
-type PublishMode =
-  | { kind: 'backend' }
-  | { kind: 'client'; s3: S3Client; bucket: string; publicBase: string };
-
-/** Backend first (secure); otherwise a direct browser→S3 path if creds exist. */
-async function resolvePublishMode(): Promise<PublishMode> {
-  const isStaticS3 = isStaticS3Website();
-  const hasRelativeBackend = API_BASE.startsWith('/');
-
-  // On an S3 static website without a remote VITE_PUBLISH_API_URL, there is no backend server.
-  // Skip probing /api/health to prevent unnecessary red 404 console errors.
-  if (!(isStaticS3 && hasRelativeBackend)) {
+/** Fails with a clear reason when there is no server that can publish. */
+async function requirePublishServer(): Promise<void> {
+  let body: any = null;
+  // On an S3 static website without a remote VITE_PUBLISH_API_URL there is no server to ask.
+  if (!(isStaticS3Website() && API_BASE.startsWith('/'))) {
     try {
-      const res = await fetch(`${API_BASE}/health`, { method: 'GET' });
+      const res = await serverFetch('/health');
       // A static host (no backend) often answers unknown paths with index.html and
       // a 200 — require a real JSON health body before trusting it.
-      if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-        const body = await res.json().catch(() => null);
-        if (body && body.ok === true && body.configured !== false) return { kind: 'backend' };
-      }
+      if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) body = await res.json();
     } catch {
-      /* no backend — try the client path */
+      /* not reachable: reported below */
     }
   }
-
-  const s3 = browserS3Client();
-  const { s3Bucket } = getAwsConfig();
-  const publicBase = s3PublicBase();
-  if (s3 && s3Bucket && publicBase) {
-    return { kind: 'client', s3, bucket: s3Bucket, publicBase };
+  if (body?.ok !== true) {
+    throw new PublishError('BACKEND_UNAVAILABLE', "Can't reach the publish server. Your project is saved in this browser; try again in a moment.");
   }
-
-  throw new PublishError(
-    'BACKEND_UNAVAILABLE',
-    'Publishing is not configured. Run the publish server (npm run server, or deploy it and set ' +
-      'VITE_PUBLISH_API_URL), or add AWS Access Key / Secret / Bucket under SuperAdmin → Cloud S3.'
-  );
+  if (body.configured === false) {
+    throw new PublishError('NOT_CONFIGURED', 'The publish server has no AWS keys yet (backend/.env).');
+  }
 }
 
-const isNotFound = (err: any) =>
-  err?.name === 'NotFound' || err?.name === 'NoSuchKey' || err?.$metadata?.httpStatusCode === 404;
-
-function wrapS3Error(err: any, action: string): PublishError {
-  const name = err?.name || '';
-  if (name === 'AccessDenied' || err?.$metadata?.httpStatusCode === 403) {
-    return new PublishError('UPLOAD_FAILED', `${action} was denied by S3 (check the IAM policy / bucket permissions).`);
+/** The server's own explanation of a refused request, as a PublishError. */
+async function refusedBy(res: Response, fallback: string): Promise<PublishError> {
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    return new PublishError('VALIDATION', 'Your sign-in has expired. Sign out, sign in again, then publish.');
   }
-  if (name === 'NetworkError' || /CORS|Failed to fetch/i.test(String(err?.message))) {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'this origin';
-    return new PublishError(
+  return new PublishError(res.status === 503 ? 'NOT_CONFIGURED' : 'UPLOAD_FAILED', body.error || `${fallback} (${res.status}).`);
+}
+
+const lostConnection = () => new PublishError('BACKEND_UNAVAILABLE', 'Lost connection to the publish server during upload.');
+
+// Hosts like Vercel refuse larger request bodies, so bigger files go to the bucket directly.
+const MAX_THROUGH_SERVER_BYTES = 4 * 1024 * 1024;
+
+/** Sends a large file straight to the bucket; null when the bucket can't be reached from this page. */
+async function uploadWithLink(projectId: string, { key, hash, blob }: PendingUpload): Promise<string | null> {
+  let res: Response;
+  try {
+    res = await serverFetch(`/publish/${encodeURIComponent(projectId)}/upload-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, hash, size: blob.size }),
+    });
+  } catch {
+    throw lostConnection();
+  }
+  if (!res.ok) throw await refusedBy(res, 'Asset upload failed');
+  const { url, skipped, upload } = await res.json();
+  if (skipped) return url;
+  try {
+    const put = await fetch(upload.url, { method: 'PUT', headers: upload.headers, body: blob });
+    if (put.ok) return url;
+    console.warn(`[publishService] Direct upload of ${key} was refused (${put.status}); sending it through the server.`);
+  } catch (err) {
+    console.warn(`[publishService] Direct upload of ${key} failed; sending it through the server:`, err);
+  }
+  return null;
+}
+
+async function uploadAsset(projectId: string, asset: PendingUpload): Promise<string> {
+  const { key, hash, blob } = asset;
+  const isLarge = blob.size > MAX_THROUGH_SERVER_BYTES;
+  if (isLarge) {
+    const url = await uploadWithLink(projectId, asset);
+    if (url) return url;
+  }
+  const form = new FormData();
+  form.append('key', key);
+  form.append('hash', hash);
+  form.append('file', blob, key.split('/').pop());
+  let res: Response;
+  try {
+    res = await serverFetch(`/publish/${encodeURIComponent(projectId)}/asset`, { method: 'POST', body: form });
+  } catch {
+    throw lostConnection();
+  }
+  if (res.status === 413 && isLarge) {
+    throw new PublishError(
       'UPLOAD_FAILED',
-      `${action} was blocked by the bucket's CORS rules. Allow GET, HEAD and PUT from ${origin} ` +
-        `(npm run s3:cors -- ${origin} --apply, or S3 console → Permissions → CORS), or publish through the publish server.`
+      `This host can't pass on a file of ${Math.round(blob.size / 1048576)} MB, and the bucket did not accept it directly. ` +
+        `An administrator needs to allow uploads from this site: npm run s3:cors -- ${window.location.origin} --apply`
     );
   }
-  return new PublishError('UPLOAD_FAILED', `${action} failed: ${err?.message || err}`);
+  if (!res.ok) throw await refusedBy(res, 'Asset upload failed');
+  return (await res.json()).url;
 }
 
-// --- backend upload path ---------------------------------------------------
-async function backendPublish(
+async function publishThroughServer(
   projectId: string,
   payload: PublishedProject,
   uploads: PendingUpload[]
 ): Promise<PublishResult> {
   const urls: Record<string, string> = {};
-  for (const { key, hash, blob, contentType } of uploads) {
-    const form = new FormData();
-    form.append('key', key);
-    form.append('hash', hash);
-    form.append('ownerUsername', payload.ownerUsername || '');
-    form.append('projectSlug', payload.projectSlug || '');
-    form.append('contentType', contentType);
-    form.append('file', blob, key.split('/').pop());
-    let res: Response;
-    try {
-      res = await fetch(`${API_BASE}/publish/${encodeURIComponent(projectId)}/asset`, { method: 'POST', body: form });
-    } catch {
-      throw new PublishError('BACKEND_UNAVAILABLE', 'Lost connection to the publish server during upload.');
-    }
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new PublishError('UPLOAD_FAILED', body.error || `Asset upload failed (${res.status}).`);
-    }
-    urls[key] = (await res.json()).url;
-  }
-
-  (payload as any).__applyUrls?.(urls);
-  delete (payload as any).__applyUrls;
-
-  let res: Response;
-  try {
-    res = await fetch(`${API_BASE}/publish/${encodeURIComponent(projectId)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    throw new PublishError('BACKEND_UNAVAILABLE', 'Lost connection to the publish server.');
-  }
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new PublishError(res.status === 503 ? 'NOT_CONFIGURED' : 'VALIDATION', body.error || `Publish failed (${res.status}).`);
-  }
-  return res.json();
-}
-
-// --- direct browser→S3 upload path --------------------------------------
-/** True if `key` already exists in the bucket with the same content (by sha-256 metadata). */
-async function clientObjectUnchanged(
-  mode: Extract<PublishMode, { kind: 'client' }>,
-  key: string,
-  hash: string
-): Promise<boolean> {
-  try {
-    const head = await mode.s3.send(new HeadObjectCommand({ Bucket: mode.bucket, Key: key }));
-    return head.Metadata?.sha256 === hash;
-  } catch (err) {
-    if (isNotFound(err)) return false;
-    return false; // treat 403 on HEAD as "unknown" → attempt the PUT
-  }
-}
-
-/** Every key under `prefix`, or null if the bucket doesn't let us list (needs s3:ListBucket + CORS GET). */
-async function listProjectKeys(
-  mode: Extract<PublishMode, { kind: 'client' }>,
-  prefix: string
-): Promise<Set<string> | null> {
-  const keys = new Set<string>();
-  try {
-    let token: string | undefined;
-    do {
-      const res = await mode.s3.send(
-        new ListObjectsV2Command({ Bucket: mode.bucket, Prefix: prefix, ContinuationToken: token })
-      );
-      for (const o of res.Contents || []) if (o.Key) keys.add(o.Key);
-      token = res.IsTruncated ? res.NextContinuationToken : undefined;
-    } while (token);
-    return keys;
-  } catch {
-    return null;
-  }
-}
-
-async function clientPublish(
-  projectId: string,
-  payload: PublishedProject,
-  uploads: PendingUpload[],
-  mode: Extract<PublishMode, { kind: 'client' }>
-): Promise<PublishResult> {
-  const urls: Record<string, string> = {};
-
-  // One listing of the project's folder tells us which files already exist, so
-  // brand-new files skip the existence probe. (A HEAD on a missing file is a 404
-  // that the browser prints in the console for every single asset.) `null` =
-  // the listing wasn't allowed, so every file falls back to the HEAD check.
-  const existingKeys = await listProjectKeys(
-    mode,
-    `${payload.ownerUsername || 'supermajor'}/${payload.projectSlug || payload.publishId || projectId}/`
-  );
-
-  // Upload assets in order: models first, then images, then project.json last.
-  // This ensures no external user can resolve a partial publication.
-  for (const { key, hash, blob, contentType, cacheControl } of uploads) {
-    const alreadyThere = existingKeys === null || existingKeys.has(key);
-    if (!(alreadyThere && (await clientObjectUnchanged(mode, key, hash)))) {
-      try {
-        const buf = new Uint8Array(await blob.arrayBuffer());
-        await mode.s3.send(
-          new PutObjectCommand({
-            Bucket: mode.bucket,
-            Key: key,
-            Body: buf,
-            ContentType: contentType,
-            CacheControl: cacheControl,
-            Metadata: { sha256: hash },
-          })
-        );
-      } catch (err) {
-        throw wrapS3Error(err, `Uploading ${key}`);
-      }
-    }
-    urls[key] = `${mode.publicBase}/${key}`;
-  }
+  // project.json goes last, so it never points at files that aren't there yet.
+  for (const asset of uploads) urls[asset.key] = await uploadAsset(projectId, asset);
 
   // Only a real serializeProject() snapshot carries this; a metadata-only
   // republish (nothing to upload) has nothing for it to apply.
   (payload as any).__applyUrls?.(urls);
   delete (payload as any).__applyUrls;
 
-  // All assets are uploaded. Now write project.json as the last step, so the
-  // new configuration only becomes visible once every file it points to exists.
-  const publishIdForPath = payload.publishId || `pub_${projectId}_${Date.now()}`;
-  // Old snapshots without a slug (e.g. a queued retry) keep their publishId folder.
-  const projectFolder = payload.projectSlug || publishIdForPath;
-  const configKey = getProjectJsonKey(payload.ownerUsername || 'supermajor', projectFolder);
+  let res: Response;
   try {
-    await mode.s3.send(
-      new PutObjectCommand({
-        Bucket: mode.bucket,
-        Key: configKey,
-        Body: JSON.stringify(payload),
-        ContentType: 'application/json',
-        CacheControl: 'no-cache, no-store, must-revalidate',
-      })
-    );
-  } catch (err) {
-    throw wrapS3Error(err, 'Uploading project.json');
+    res = await serverFetch(`/publish/${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw lostConnection();
   }
-
-  // Update index.json ONLY after project.json (and all assets) are uploaded.
-  // index.json is the pointer that makes a publication "current" for external users.
-  // pubKey is the project's folder; publishId records which revision is current.
-  const canonicalPubKey = `${payload.ownerUsername || 'supermajor'}/${projectFolder}`;
-  const canonicalSlugKey = payload.ownerUsername && payload.projectSlug
-    ? `${payload.ownerUsername}/${payload.projectSlug}`
-    : null;
-  const indexEntry = {
-    pubKey: canonicalPubKey,
-    publishId: publishIdForPath,
-    revision: payload.revision || 1,
-    slug: payload.projectSlug,
-    updatedAt: payload.updatedAt || new Date().toISOString(),
-  };
-
-  try {
-    let index: Record<string, any> = {};
-    try {
-      const got = await mode.s3.send(new GetObjectCommand({ Bucket: mode.bucket, Key: INDEX_KEY }));
-      index = JSON.parse(await (got.Body as any).transformToString('utf-8'));
-    } catch {
-      /* first publish — no index yet */
-    }
-
-    // Guard: only update index if this revision is newer than what's already recorded
-    const existing = index[projectId];
-    const existingRev = typeof existing === 'object' ? (existing.revision || 0) : 0;
-    if ((payload.revision || 1) >= existingRev) {
-      index[projectId] = indexEntry;
-      for (const m of payload.models) if (m.id) index[m.id] = indexEntry;
-      if (canonicalSlugKey) {
-        index[canonicalSlugKey] = indexEntry;
-        index[payload.projectSlug!] = indexEntry;
-      }
-      // Also keep a raw pubKey entry for direct resolution
-      index[canonicalPubKey] = indexEntry;
-    }
-    claimOwnerFolder(index, payload.publishedBy?.email, payload.ownerUsername);
-
-    await mode.s3.send(
-      new PutObjectCommand({
-        Bucket: mode.bucket,
-        Key: INDEX_KEY,
-        Body: JSON.stringify(index),
-        ContentType: 'application/json',
-        CacheControl: 'no-cache',
-      })
-    );
-    await saveJSONRecord('local_published_index', index);
-  } catch (err) {
-    console.warn('[publishService] index.json update skipped:', err);
-  }
-
-  // Canonical public URL is /{username}/{projectSlug} — the same names as the S3 folder.
-  const cleanPath = payload.ownerUsername && payload.projectSlug
-    ? `/${payload.ownerUsername}/${payload.projectSlug}`
-    : `/e/${projectId}`;
-  const canonicalUrl = payload.ownerUsername && payload.projectSlug
-    ? getPublicProjectUrl(payload.ownerUsername, payload.projectSlug)
-    : `${mode.publicBase}/${configKey}`;
-
-  return {
-    publicUrl: cleanPath,
-    canonicalUrl,
-    ownerUsername: payload.ownerUsername,
-    projectSlug: payload.projectSlug,
-    modelSlugs: getPublishedModelSlugs(payload.models),
-    configUrl: `${mode.publicBase}/${configKey}`,
-    version: payload.version,
-    publishedAt: payload.publishedAt,
-    updatedAt: payload.updatedAt || new Date().toISOString(),
-  };
+  if (!res.ok) throw await refusedBy(res, 'Publish failed');
+  return res.json();
 }
 
 // ---------------------------------------------------------------------------
@@ -1300,12 +1093,8 @@ export async function publishProjectToS3(
   activePublishRevisions.set(projectId, revision);
 
   await runDeferredArCopies(payload);
-  const mode = await resolvePublishMode();
-
-  const rawResult =
-    mode.kind === 'backend'
-      ? await backendPublish(projectId, payload, uploads)
-      : await clientPublish(projectId, payload, uploads, mode);
+  await requirePublishServer();
+  const rawResult = await publishThroughServer(projectId, payload, uploads);
 
   // Check again after upload finished before writing S3 payload to IndexedDB
   const latestRev = activePublishRevisions.get(projectId) || revision;

@@ -1,5 +1,6 @@
 import React from 'react';
-import { formatModelSize } from '../../../utils/formatSize';
+import { buildReadout, loadSeconds, type ReadoutRow } from '../../../utils/inspectReadout';
+import type { GeometryStats } from '../../../utils/meshStats';
 import { ModelItem, ProjectItem } from '../../../types';
 import { ChartIcon, CheckCircleIcon, AlertTriangleIcon, AlertCircleIcon } from '../../icons';
 import { useStore } from '../../../state/store';
@@ -13,33 +14,31 @@ interface InspectInspectorProps {
     materials: number;
     drawCalls?: number;
   };
+  /** Vertices, edges, textures, lines and face shapes; empty until counted. */
+  geometry?: (GeometryStats & { textures: number; lines: number }) | null;
 }
 
 export const InspectInspector: React.FC<InspectInspectorProps> = ({
   model,
   project,
   stats,
+  geometry,
 }) => {
   const { budgets } = useStore();
   const cat = project?.cat || 'Eyewear';
   const budget = budgets[cat] || 60000;
 
-  let triStatus: 'pass' | 'warn' | 'fail' = 'pass';
-  if (stats.tris > budget * 2) triStatus = 'fail';
-  else if (stats.tris > budget) triStatus = 'warn';
+  const readout = buildReadout({
+    mb: stats.mb,
+    tris: stats.tris,
+    materials: stats.materials,
+    drawCalls: stats.drawCalls,
+    geometry,
+    budget,
+    category: cat,
+  });
 
-  let sizeStatus: 'pass' | 'warn' | 'fail' = 'pass';
-  if (stats.mb > 20) sizeStatus = 'fail';
-  else if (stats.mb > 8) sizeStatus = 'warn';
-
-  const rows = [
-    { title: 'Triangles', value: stats.tris.toLocaleString(), status: triStatus },
-    { title: 'Budget', value: budget.toLocaleString(), status: 'pass' },
-    { title: 'Materials', value: String(stats.materials), status: 'pass' },
-    { title: 'File size', value: formatModelSize(stats.mb), status: sizeStatus },
-  ];
-
-  const loadSecs = stats.mb / 1.5;
+  const loadSecs = loadSeconds(stats.mb);
   const loadBarPct = Math.min(100, (loadSecs / 8) * 100);
   const loadBarColor = loadSecs > 5 ? 'var(--red)' : loadSecs > 3 ? 'var(--yellow)' : 'var(--green)';
 
@@ -48,6 +47,15 @@ export const InspectInspector: React.FC<InspectInspectorProps> = ({
     if (status === 'warn') return <AlertTriangleIcon size={14} className="gl warn" />;
     return <AlertCircleIcon size={14} className="gl fail" />;
   };
+
+  const renderRow = (r: ReadoutRow, withGlyph = true) => (
+    <div key={r.key} className="irow has-tip" tabIndex={0}>
+      {withGlyph && getGlyph(r.status)}
+      <span className="k">{r.title}</span>
+      <span className="v">{r.value}</span>
+      <span className={`tip tip--${r.status}`} role="tooltip">{r.tip}</span>
+    </div>
+  );
 
   return (
     <div>
@@ -64,31 +72,27 @@ export const InspectInspector: React.FC<InspectInspectorProps> = ({
       <div className="rp-b">
         <div className="grp">
           <div className="gh">Geometry</div>
-          <div>
-            {rows.map((r, i) => (
-              <div key={i} className="irow">
-                {getGlyph(r.status)}
-                <span className="k">{r.title}</span>
-                <span className="v">{r.value}</span>
-              </div>
-            ))}
+          <div>{readout.geometry.map((r) => renderRow(r))}</div>
+        </div>
+
+        <div className="grp">
+          <div className="gh" title="Worked out from the triangles: flat triangles that meet along an edge count as one face.">
+            Face shapes (estimated)
           </div>
+          <div>{readout.shapes.map((r) => renderRow(r))}</div>
         </div>
 
         <div className="grp">
           <div className="gh">Delivery</div>
-          <div className="irow">
-            <span className="k">Load time, 4G</span>
-            <span className="v">{loadSecs.toFixed(1)} s</span>
+          <div className="irow has-tip" tabIndex={0}>
+            <span className="k">{readout.delivery[0].title}</span>
+            <span className="v">{readout.delivery[0].value}</span>
+            <span className={`tip tip--${readout.delivery[0].status}`} role="tooltip">{readout.delivery[0].tip}</span>
           </div>
           <div className="bar">
             <i style={{ width: `${loadBarPct}%`, background: loadBarColor }} />
           </div>
-
-          <div className="irow" style={{ marginTop: '8px' }}>
-            <span className="k">Draw calls</span>
-            <span className="v">{stats.drawCalls ?? '—'}</span>
-          </div>
+          <div style={{ marginTop: '8px' }}>{renderRow(readout.delivery[1])}</div>
         </div>
       </div>
     </div>

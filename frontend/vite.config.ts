@@ -31,6 +31,9 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: DEV_PORT,
+      // The files bucket allows this address only. On another port its shared
+      // files are blocked, so stop with a message instead of moving to 3001.
+      strictPort: true,
       open: false,
       ...(mobile ? { host: true } : {}),
       proxy: {
@@ -50,12 +53,6 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks: {
             'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-            'vendor-aws': [
-              '@aws-sdk/client-s3',
-              '@aws-sdk/client-dynamodb',
-              '@aws-sdk/s3-request-presigner',
-              '@aws-sdk/util-dynamodb',
-            ],
             // three only. model-viewer must NOT share this chunk: a chunk runs all of its
             // modules when any is imported, which would register <model-viewer> a second
             // time (index.html's CDN copy defines it first) and throw. It is its own

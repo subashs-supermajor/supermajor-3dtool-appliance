@@ -216,7 +216,9 @@
   z-index: 1;
 }
 
-.auth-input-wrapper input {
+/* [type] outranks global.css's input[type=text] rule, which would otherwise
+   shrink and darken the password field while the password is shown. */
+.auth-input-wrapper input[type] {
   width: 100%;
   height: 46px;
   padding: 0 14px;
@@ -263,6 +265,33 @@
 
 .auth-input-wrapper .toggle-pw:hover {
   color: #ffffff;
+}
+
+/* A field the browser filled in keeps the dark look, so its icon stays visible. */
+.auth-viewport .auth-input-wrapper input[type]:-webkit-autofill {
+  -webkit-text-fill-color: #ffffff;
+  caret-color: #ffffff;
+  transition: background-color 100000s ease-out, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Closes an alert; sits at its right end. */
+.auth-alert__close {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: -4px -6px -4px auto;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.auth-alert__close:hover,
+.auth-alert__close:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* Row Actions (Remember me + Forgot password) */

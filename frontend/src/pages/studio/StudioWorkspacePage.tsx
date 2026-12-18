@@ -1,3 +1,4 @@
+import { detectProductType, detectProductTypeFromParts, productTypeOf } from '../../utils/productTypes';
 import React, { useState, useEffect, useRef } from 'react';
 import { useAutosaveEnabled } from '../../utils/autosavePreference';
 import { isOldDefaultLook, inferCategoryFromModelName } from '../../utils/sceneDefaults';
@@ -27,7 +28,8 @@ import {
   Expand,
   Eye as EyeIcon,
 } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { editorUrl, loadAliases, parseEditorSplat, rememberEditorNames, resolveEditorSlugs } from '../../utils/editorUrl';
 import { ModelItem, ProjectItem, SelectionTarget, SceneConfig, HotspotItem, VersionSnapshot, AnimEditState, VariantItem, VariantCameraState } from '../../types';
 import { useStore, getDefaultSceneConfig, DEFAULT_SAVED_VIEWS, RECOMMENDED_SCENE_LOOK } from '../../state/store';
 import {
@@ -38,6 +40,7 @@ import {
   syncDefaultVariantLabel,
 } from '../../utils/variantIsolation';
 import { useAuth } from '../../context/AuthContext';
+import { addRecentModel } from '../../utils/recentModels';
 import {
   WelcomeModal,
   TutorialsModal,
@@ -74,6 +77,7 @@ import { MaterialInspector } from '../../components/editor/right/MaterialInspect
 import { ScreenshotInspector } from '../../components/editor/right/ScreenshotInspector';
 import { VideoExportInspector } from '../../components/editor/right/VideoExportInspector';
 import { snapAspect, videoAspect, type SnapFormat, type SnapRatio, type VideoFormat, type VideoRatio } from '../../utils/exportSizes';
+import type { GeometryStats } from '../../utils/meshStats';
 import { VersionHistoryInspector } from '../../components/editor/right/VersionHistoryInspector';
 import { BottomTimeline } from '../../components/editor/tools/BottomTimeline';
 import { VideoExportModal } from '../../components/editor/tools/VideoExportModal';
@@ -86,11 +90,12 @@ import { CategoryModal } from '../../components/modals/CategoryModal';
 import { VersionCompareModal } from '../../components/modals/VersionCompareModal';
 import { computeConfigChangeSummary, listVersionDifferences, sceneKey, versionDisplayName } from '../../utils/versionDiff';
 import { isHotspotInScope, getScopedHotspots } from '../../utils/hotspotScope';
-import { deleteModelFile, saveModelFile, registerLiveBlob } from '../../services/db/modelStorage';
+import { deleteModelFile, saveModelFile, registerLiveBlob, getModelFile } from '../../services/db/modelStorage';
 import { db } from '../../services/db/database';
 import { writeProjectList, slimProjectList } from '../../services/db/projectList';
 import { bytesToMb } from '../../utils/formatSize';
-import { convertGltfPbrIfNeeded } from '../../utils/gltfPbrConverter';
+import { convertGltfPbrIfNeeded, turnGlb } from '../../utils/gltfPbrConverter';
+import { turnHotspot } from '../../utils/turnHotspot';
 import { RotateNotice } from '../../components/common/RotateNotice';
 import { createDefaultVectaryClip } from '../../utils/animationEngine';
 import { uploadTooLargeMessage } from '../../utils/uploadLimit';
@@ -136,12 +141,20 @@ export const StudioWorkspacePage: React.FC = () => {
 
   const [searchParams] = useSearchParams();
 
-  const urlProjectId = searchParams.get('projectId') || searchParams.get('p') || searchParams.get('project');
-  const urlModelId = searchParams.get('modelId') || searchParams.get('m') || searchParams.get('model');
+  // /projects/editor/<project-name>/<model-name> names what to open; the older
+  // ?projectId=…&modelId=… form still works.
+  const editorRoute = parseEditorSplat(useParams()['*']);
+  const pathIds = editorRoute ? resolveEditorSlugs(projects, editorRoute.projectSlug, editorRoute.modelSlug, loadAliases()) : null;
+  const badEditorRoute = Boolean(editorRoute && !pathIds);
+  const urlProjectId =
+    pathIds?.projectId || searchParams.get('projectId') || searchParams.get('p') || searchParams.get('project');
+  const urlModelId = pathIds?.modelId || searchParams.get('modelId') || searchParams.get('m') || searchParams.get('model');
+  const routeMode = pathIds ? 'editor' : searchParams.get('mode');
 
   // Navigation State (Persisted across refreshes)
   const [appMode, setAppMode] = useState<AppMode>(() => {
-    const urlMode = searchParams.get('mode');
+    if (badEditorRoute) return 'shell';
+    const urlMode = routeMode;
     if (urlMode === 'editor' || (urlProjectId && urlModelId && urlMode !== 'shell')) {
       return 'editor';
     }
@@ -155,7 +168,8 @@ export const StudioWorkspacePage: React.FC = () => {
   });
   const [returnMode, setReturnMode] = useState<'shell' | 'editor'>('shell');
   const [currentView, setCurrentView] = useState<MainView>(() => {
-    const urlMode = searchParams.get('mode');
+    if (badEditorRoute) return 'home';
+    const urlMode = routeMode;
     if (urlMode === 'editor') return 'home';
     if (urlProjectId) return 'project';
     const urlView = searchParams.get('view') as MainView | null;
@@ -165,7 +179,7 @@ export const StudioWorkspacePage: React.FC = () => {
     return (sessionStorage.getItem('sm_current_view') as MainView) || 'home';
   });
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => {
-    if (searchParams.get('new') === 'true') return null;
+    if (searchParams.get('new') === 'true' || badEditorRoute) return null;
     if (urlProjectId) return urlProjectId;
     return sessionStorage.getItem('sm_selected_project_id');
   });
@@ -313,9 +327,14 @@ export const StudioWorkspacePage: React.FC = () => {
       return;
     }
 
-    const urlProj = searchParams.get('projectId') || searchParams.get('p') || searchParams.get('project');
-    const urlMod = searchParams.get('modelId') || searchParams.get('m') || searchParams.get('model');
-    const urlMode = searchParams.get('mode');
+    if (badEditorRoute) {
+      showToast('That project or model was not found.');
+      window.history.replaceState({}, '', '/projects?view=home');
+      return;
+    }
+    const urlProj = urlProjectId;
+    const urlMod = urlModelId;
+    const urlMode = routeMode;
     if (urlProj) {
       setSelectedProjectId(urlProj);
       if (urlMod) {
@@ -353,7 +372,7 @@ export const StudioWorkspacePage: React.FC = () => {
 
   // Active Model & Editor State
   const [activeModelId, setActiveModelId] = useState<string | null>(() => {
-    if (searchParams.get('new') === 'true') return null;
+    if (searchParams.get('new') === 'true' || badEditorRoute) return null;
     return urlModelId || sessionStorage.getItem('sm_active_model_id');
   });
   const [editorTarget, setEditorTarget] = useState<SelectionTarget>({ t: 'scene' });
@@ -364,6 +383,7 @@ export const StudioWorkspacePage: React.FC = () => {
   const [availableMaterials, setAvailableMaterials] = useState<string[]>([]);
   // Model objects with the materials inside each, for the Materials tree.
   const [materialGroups, setMaterialGroups] = useState<MaterialGroup[]>([]);
+  const [geometryStats, setGeometryStats] = useState<(GeometryStats & { textures: number; lines: number }) | undefined>(undefined);
   const [editorStats, setEditorStats] = useState<{ mb: number; tris: number; materials: number; drawCalls?: number }>({
     mb: 0,
     tris: 0,
@@ -427,13 +447,21 @@ export const StudioWorkspacePage: React.FC = () => {
       }
     } else if (appMode === 'editor' && activeModelId) {
       const nextUrl = selectedProjectId
-        ? `/projects?mode=editor&projectId=${encodeURIComponent(selectedProjectId)}&modelId=${encodeURIComponent(activeModelId)}`
+        ? editorUrl(projects, selectedProjectId, activeModelId)
         : `/projects?mode=editor&modelId=${encodeURIComponent(activeModelId)}`;
-      if (window.location.pathname + window.location.search !== nextUrl) {
+      // Compared as the browser writes it: non-Latin names are percent-encoded.
+      const wanted = new URL(nextUrl, window.location.origin);
+      if (window.location.pathname + window.location.search !== wanted.pathname + wanted.search) {
         window.history.replaceState({}, '', nextUrl);
       }
     }
-  }, [appMode, currentView, selectedProjectId, activeModelId, searchParams]);
+  }, [appMode, currentView, selectedProjectId, activeModelId, searchParams, projects]);
+
+  // Remember every project and model name, so an editor address saved under an
+  // earlier name keeps opening it after a rename.
+  React.useEffect(() => {
+    rememberEditorNames(projects);
+  }, [projects]);
 
   // Modal State
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -520,6 +548,52 @@ export const StudioWorkspacePage: React.FC = () => {
     showToast(`3D model added to the variant`);
   };
 
+  // Turns the model on screen inside its file, so every view of it agrees.
+  const turningRef = useRef(false);
+  const handleTurnModel = async (degrees: number) => {
+    const model = activeModel;
+    if (!model?.src || turningRef.current) return;
+    const rows = activeConfig.variants || [];
+    const active = rows.find((v) => v.id === activeConfig.activeVariant);
+    // A variant with its own file is turned on its own; otherwise the main model.
+    const own = active && active.id !== rows[0]?.id && active.src ? active : null;
+    const fileId = own ? own.id : model.id;
+    turningRef.current = true;
+    try {
+      const stored = (await getModelFile(fileId)) || (await (await fetch(own?.src || model.src)).blob());
+      const turned = await turnGlb(stored, degrees);
+      if (!turned) {
+        showToast('Only .glb files can be turned');
+        return;
+      }
+      const src = URL.createObjectURL(turned);
+      registerLiveBlob(fileId, src);
+      registerLiveBlob(src, src);
+      await saveModelFile(fileId, turned);
+      const ownFiles = new Set(rows.slice(1).filter((v) => v.src).map((v) => v.id));
+      // Hotspots sit on the model, so the ones on this file turn with it.
+      const turns = (variantId?: string) => (own ? variantId === own.id : !ownFiles.has(variantId || ''));
+      const stale = { thumbnail: undefined, image: undefined, customImage: undefined };
+      updateModel(model.id, (m) => {
+        const cfg = m.cfg && {
+          ...m.cfg,
+          hotspots: (m.cfg.hotspots || []).map((h) => (turns(h.variantId) ? turnHotspot(h, degrees) : h)),
+          variants: (m.cfg.variants || []).map((v, i) => {
+            if (own) return v.id === own.id ? { ...v, ...stale, src } : v;
+            if (ownFiles.has(v.id)) return v;
+            return { ...v, ...stale, ...(i === 0 && v.src ? { src } : {}) };
+          }),
+        };
+        return own ? { ...m, cfg } : { ...m, src, thumbnail: undefined, customImage: undefined, cfg };
+      });
+    } catch (err) {
+      console.error('Turning the model failed:', err);
+      showToast('Could not turn the model');
+    } finally {
+      turningRef.current = false;
+    }
+  };
+
   const handleImportFile = async (file: File) => {
     if (!file) return;
     if (!/\.(glb|gltf)$/i.test(file.name)) {
@@ -535,6 +609,7 @@ export const StudioWorkspacePage: React.FC = () => {
       return;
     }
     const rawName = file.name.replace(/\.[^/.]+$/, '');
+    addRecentModel(currentUser?.id || currentUser?.email || 'guest', file, file.name);
 
     // A variant other than the first one is selected: the file becomes that
     // variant's own 3D model (the main model is left as it is).
@@ -575,6 +650,10 @@ export const StudioWorkspacePage: React.FC = () => {
         // Clear previous model dimensions so the newly imported model computes its true bounds & pivot
         if (nextCfg.ar) {
           delete (nextCfg.ar as any).dims;
+          // Another product may go somewhere else; a name that says nothing
+          // keeps the type chosen by hand.
+          nextCfg.ar = { ...nextCfg.ar, partsType: undefined };
+          if (firstImport || detectProductType(rawName)) nextCfg.ar.productType = undefined;
         }
         if (nextCfg.camera) {
           nextCfg.camera.target = undefined;
@@ -684,7 +763,7 @@ export const StudioWorkspacePage: React.FC = () => {
       window.history.replaceState({}, '', `/projects?mode=editor&projectId=${newProjId}&modelId=${newModelId}`);
     }
 
-    showToast(`Loaded ${rawName}`);
+    showToast(detectProductType(rawName) ? `Loaded ${rawName}` : `Loaded ${rawName}. Check its product type in the AR panel.`);
   };
 
   // "Upload model" in a project opens the editor on a new empty model, where the
@@ -792,6 +871,7 @@ export const StudioWorkspacePage: React.FC = () => {
     setMaterialGroups([]);
     setAvailableAnimations([]);
     setEditorStats({ mb: 0, tris: 0, materials: 1 });
+    setGeometryStats(undefined);
     setSceneDetailedStats(undefined);
     setEditorTarget({ t: 'scene' });
     // The project was named after its only model, so it goes back to untitled too
@@ -846,7 +926,7 @@ export const StudioWorkspacePage: React.FC = () => {
   }, [activeModelId, appMode]);
 
   const activeModelFound = activeModelId ? findModel(activeModelId) : null;
-  const urlModeParam = searchParams.get('mode');
+  const urlModeParam = routeMode;
   const isNewParam = searchParams.get('new') === 'true';
 
   const activeProject: ProjectItem | null =
@@ -1119,7 +1199,7 @@ export const StudioWorkspacePage: React.FC = () => {
   // frame resolution win; only a model that's STILL missing after that is
   // treated as genuinely archived/removed.
   React.useEffect(() => {
-    const isUrlEditor = searchParams.get('mode') === 'editor';
+    const isUrlEditor = routeMode === 'editor';
     if (appMode === 'shell' || activeModel || isUrlEditor) return;
     const timer = setTimeout(() => {
       setAppMode('shell');
@@ -1394,6 +1474,16 @@ export const StudioWorkspacePage: React.FC = () => {
   // (materials, camera, hotspots), not only the settings the stage watches.
   const [stageReloadKey, setStageReloadKey] = useState(0);
 
+  // The file's part names say what the product is when its name doesn't
+  // ("model_01.glb" with a "Fridge_Door" in it), so AR knows where it goes.
+  const handleMaterialGroups = (groups: MaterialGroup[]) => {
+    setMaterialGroups(groups);
+    if (!groups.length || !activeModel?.cfg?.ar || activeModel.cfg.ar.partsType) return;
+    if (productTypeOf(activeModel.cfg, activeModel.name)) return;
+    const partsType = detectProductTypeFromParts(groups.flatMap((g) => [g.name, ...g.materials]))?.id;
+    if (partsType) handleUpdateActiveConfig((c) => ({ ...c, ar: { ...c.ar, partsType } }));
+  };
+
   /**
    * Puts a saved version back on stage. The current scene is kept first as a
    * "Backup before restoring" entry, so the restore can itself be undone.
@@ -1557,7 +1647,7 @@ export const StudioWorkspacePage: React.FC = () => {
 
     switch (editorTarget.t) {
       case 'scene':
-        return <SceneInspector config={activeConfig} onUpdateConfig={handleUpdateActiveConfig} />;
+        return <SceneInspector config={activeConfig} onUpdateConfig={handleUpdateActiveConfig} onTurnModel={activeModel?.src ? handleTurnModel : undefined} />;
       case 'light':
         return (
           <LightInspector
@@ -1716,9 +1806,9 @@ export const StudioWorkspacePage: React.FC = () => {
       case 'share':
         return <ShareInspector model={activeModel} config={activeConfig} onUpdateConfig={handleUpdateActiveConfig} />;
       case 'inspect':
-        return <InspectInspector model={activeModel} project={activeProject} stats={editorStats} />;
+        return <InspectInspector model={activeModel} project={activeProject} stats={editorStats} geometry={geometryStats} />;
       default:
-        return <SceneInspector config={activeConfig} onUpdateConfig={handleUpdateActiveConfig} />;
+        return <SceneInspector config={activeConfig} onUpdateConfig={handleUpdateActiveConfig} onTurnModel={activeModel?.src ? handleTurnModel : undefined} />;
     }
   };
 
@@ -2165,9 +2255,10 @@ export const StudioWorkspacePage: React.FC = () => {
                         setSceneDetailedStats(loadedStats.detailedStats);
                       }
                     }}
+                    onGeometryStats={setGeometryStats}
                     onAvailableAnimationsChange={setAvailableAnimations}
                     onAvailableMaterialsChange={setAvailableMaterials}
-                    onMaterialGroupsChange={setMaterialGroups}
+                    onMaterialGroupsChange={handleMaterialGroups}
                     onImportFile={handleImportFile}
                     onDeleteModel={() => {
                       const rows = activeConfig?.variants || [];

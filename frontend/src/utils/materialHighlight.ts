@@ -239,6 +239,51 @@ export function parseColorSafely(
   return new THREE.Color(fallbackHex);
 }
 
+/** The tint over the selected material: blue stands out on most product colours, and unlike red it is not an error colour. */
+export const MATERIAL_HIGHLIGHT_COLOR = '#2D7FF9';
+/** How strong the tint is at its peak; low enough that the material's own colour and texture still show through. */
+const MATERIAL_HIGHLIGHT_OPACITY = 0.35;
+/** Width of the blue border around the selected part, in screen pixels. */
+const MATERIAL_HIGHLIGHT_BORDER_PX = 2.5;
+const MATERIAL_HIGHLIGHT_BORDER_OPACITY = 0.95;
+
+/**
+ * A border that follows the outline of the part: the part is drawn again from
+ * behind, pushed outwards by a fixed number of screen pixels, so only the rim
+ * around its silhouette shows. Thickness stays the same whatever the zoom.
+ */
+function createBorderMaterial(color: THREE.Color, widthPx: number, heightPx: number): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({
+    color,
+    side: THREE.BackSide,
+    transparent: true,
+    opacity: MATERIAL_HIGHLIGHT_BORDER_OPACITY,
+    depthTest: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+  const w = Math.max(widthPx, 1);
+  const h = Math.max(heightPx, 1);
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uBorder = { value: new THREE.Vector2((2 * MATERIAL_HIGHLIGHT_BORDER_PX) / w, (2 * MATERIAL_HIGHLIGHT_BORDER_PX) / h) };
+    shader.vertexShader =
+      'uniform vec2 uBorder;\n' +
+      shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        {
+          vec3 nView = normalize(normalMatrix * normal);
+          vec2 dir = (projectionMatrix * vec4(nView, 0.0)).xy;
+          float len = length(dir);
+          if (len > 1e-5) gl_Position.xy += dir / len * uBorder * gl_Position.w;
+        }`
+      );
+  };
+  return mat;
+}
+
 /**
  * Highlights the particular part of the material without any border displaying around the model.
  * Uses surface illumination & clean overlay tint on the exact part geometry, auto-fading after duration.
@@ -285,15 +330,14 @@ export function highlightMaterialInScene(
 
   if (targetMeshes.length === 0) return;
 
-  // Accurately parse the highlight color (#ff0000 / red fallback)
-  const highlightColor = parseColorSafely(customColor ?? '#ff0000');
+  const highlightColor = parseColorSafely(customColor ?? MATERIAL_HIGHLIGHT_COLOR);
 
   // Surface overlay material: Normal blending with polygonOffset guarantees the highlight
   // color displays vibrantly and accurately without z-fighting or white/bleached color washout.
   const highlightOverlayMat = new THREE.MeshBasicMaterial({
     color: highlightColor,
     transparent: true,
-    opacity: 0.55,
+    opacity: MATERIAL_HIGHLIGHT_OPACITY,
     depthTest: true,
     depthWrite: false,
     polygonOffset: true,
@@ -302,6 +346,8 @@ export function highlightMaterialInScene(
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
   });
+
+  const borderMat = createBorderMaterial(highlightColor, modelViewer.clientWidth || 800, modelViewer.clientHeight || 600);
 
   targetMeshes.forEach((mesh) => {
     if (mesh.visible === false || !mesh.geometry) return;
@@ -325,23 +371,22 @@ export function highlightMaterialInScene(
     overlayMesh.renderOrder = 25;
     highlightGroup.add(overlayMesh);
 
-    mesh.add(highlightGroup);
+    let borderMesh: THREE.Mesh;
+    if ((mesh as any).isSkinnedMesh) {
+      const skinned = new THREE.SkinnedMesh(mesh.geometry, borderMat);
+      skinned.skeleton = (mesh as any).skeleton;
+      skinned.bindMatrix.copy((mesh as any).bindMatrix);
+      skinned.bindMatrixInverse.copy((mesh as any).bindMatrixInverse);
+      borderMesh = skinned;
+    } else {
+      borderMesh = new THREE.Mesh(mesh.geometry, borderMat);
+    }
+    borderMesh.name = HIGHLIGHT_TAG;
+    (borderMesh as any).__isMaterialHighlight = true;
+    borderMesh.renderOrder = 24;
+    highlightGroup.add(borderMesh);
 
-    // Also illuminate the original material emissive for rich surface glow
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    mats.forEach((mat: any) => {
-      if (mat && isMaterialMatch(mat, targetMaterialName, allMatNames.length, allMatNames)) {
-        if (mat.emissive && !originalMaterialEmissives.has(mat)) {
-          originalMaterialEmissives.set(mat, {
-            color: mat.emissive.clone(),
-            intensity: mat.emissiveIntensity ?? 1,
-          });
-          mat.emissive.copy(highlightColor);
-          mat.emissiveIntensity = 0.5;
-          mat.needsUpdate = true;
-        }
-      }
-    });
+    mesh.add(highlightGroup);
   });
 
   triggerViewerRender(modelViewer);
@@ -362,10 +407,8 @@ export function highlightMaterialInScene(
     const pulse = 0.85 + 0.15 * Math.sin(progress * Math.PI * 2);
     const intensity = fadeIn * Math.min(1, fadeOut) * pulse;
 
-    highlightOverlayMat.opacity = 0.6 * intensity;
-    originalMaterialEmissives.forEach((orig, mat) => {
-      mat.emissiveIntensity = Math.min(orig.intensity + 0.5 * intensity, 1.0);
-    });
+    highlightOverlayMat.opacity = MATERIAL_HIGHLIGHT_OPACITY * intensity;
+    borderMat.opacity = MATERIAL_HIGHLIGHT_BORDER_OPACITY * intensity;
 
     triggerViewerRender(modelViewer);
     activeHighlightRaf = requestAnimationFrame(animate);

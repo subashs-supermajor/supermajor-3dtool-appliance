@@ -47,6 +47,122 @@ interface SharePopoverProps {
 /** Virtual Try On is hidden while another developer builds it. Set to true to show its switch again. */
 const SHOW_VIRTUAL_TRY_ON = false;
 
+const EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
+
+/** Opens and closes its content with a sliding, fading height change instead of popping in and out. */
+const Collapse: React.FC<{ open: boolean; children: React.ReactNode }> = ({ open, children }) => {
+  // Clipped only while moving, so focus rings of what is inside are not cut off when it is open.
+  const [clip, setClip] = useState(!open);
+  useEffect(() => {
+    if (!open) setClip(true);
+  }, [open]);
+  return (
+    <div
+      aria-hidden={!open}
+      onTransitionEnd={(e) => {
+        if (open && e.target === e.currentTarget && e.propertyName === 'grid-template-rows') setClip(false);
+      }}
+      style={{
+        display: 'grid',
+        gridTemplateRows: open ? '1fr' : '0fr',
+        opacity: open ? 1 : 0,
+        visibility: open ? 'visible' : 'hidden',
+        transition: `grid-template-rows 0.3s ${EASE}, opacity 0.25s ease, visibility 0s linear ${open ? '0s' : '0.3s'}`,
+      }}
+    >
+      <div style={{ minHeight: 0, overflow: clip ? 'hidden' : 'visible' }}>{children}</div>
+    </div>
+  );
+};
+
+/** A switch whose colour and knob glide between on and off. */
+const Switch: React.FC<{
+  checked: boolean;
+  onClick: () => void;
+  label: string;
+  width?: number;
+  title?: string;
+  disabled?: boolean;
+  busy?: boolean;
+  ariaDisabled?: boolean;
+}> = ({ checked, onClick, label, width = 36, title, disabled, busy, ariaDisabled }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    aria-disabled={ariaDisabled}
+    disabled={disabled}
+    title={title}
+    onClick={onClick}
+    style={{
+      position: 'relative',
+      width: `${width}px`,
+      height: '18px',
+      borderRadius: '9999px',
+      backgroundColor: checked ? '#C05621' : '#d1d5db',
+      border: 'none',
+      cursor: busy ? 'wait' : 'pointer',
+      opacity: busy ? 0.7 : 1,
+      padding: 0,
+      outline: 'none',
+      flexShrink: 0,
+      transition: `background-color 0.28s ${EASE}, opacity 0.2s ease`,
+    }}
+  >
+    <span
+      style={{
+        position: 'absolute',
+        top: '2px',
+        left: '2px',
+        width: '14px',
+        height: '14px',
+        borderRadius: '50%',
+        backgroundColor: '#ffffff',
+        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.25)',
+        transform: checked ? `translateX(${width - 18}px)` : 'translateX(0px)',
+        transition: `transform 0.28s ${EASE}`,
+      }}
+    />
+  </button>
+);
+
+/** The grey buttons of the share panel; turns green when `done`. */
+const ActionButton: React.FC<{
+  onClick: () => void;
+  done?: boolean;
+  accent?: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+  children: React.ReactNode;
+}> = ({ onClick, done, accent, disabled, busy, children }) => (
+  <button
+    type="button"
+    className="sp-btn"
+    data-done={done ? 'true' : undefined}
+    data-accent={accent ? 'true' : undefined}
+    onClick={onClick}
+    disabled={disabled}
+    style={busy ? { cursor: 'wait' } : undefined}
+  >
+    {children}
+  </button>
+);
+
+const SHARE_POP_CSS = `
+.share-pop{animation:sp-in .18s ease-out}
+@keyframes sp-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.share-pop button:focus-visible,.share-pop [role=button]:focus-visible{outline:2px solid #C05621;outline-offset:2px}
+.share-pop button:disabled{cursor:not-allowed}
+.sp-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 8px;border:1px solid transparent;border-radius:8px;background:#f3f4f6;color:#111827;font:inherit;font-size:11px;font-weight:500;cursor:pointer;transition:background-color .22s ${EASE},color .22s ${EASE},border-color .22s ${EASE},transform .12s ease}
+.sp-btn:hover:not(:disabled):not([data-done]):not([data-accent]){background:#e5e7eb}
+.sp-btn:active:not(:disabled){transform:scale(.97)}
+.sp-btn:disabled{opacity:.8}
+.sp-btn[data-done]{background:#ecfdf5;color:#059669;border-color:#a7f3d0}
+.sp-btn[data-accent]{background:#C05621;color:#fff}
+.sp-btn svg path{transition:fill .22s ${EASE}}
+`;
+
 export const SharePopover: React.FC<SharePopoverProps> = ({
   isOpen,
   anchorEl,
@@ -86,24 +202,32 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
     }
   }, [propIsPrivateRestrictOn, project.isPrivateRestrictOn]);
 
-  // Position popover below anchorEl aligned to right
+  // Position popover below anchorEl aligned to right. Re-run as it grows or
+  // shrinks, so it stays put while the sections slide open and shut.
   useLayoutEffect(() => {
-    if (!isOpen || !anchorEl || !popoverRef.current) return;
+    const el = popoverRef.current;
+    if (!isOpen || !anchorEl || !el) return;
+    const place = () => {
+      const r = anchorEl.getBoundingClientRect();
+      const pr = el.getBoundingClientRect();
 
-    const r = anchorEl.getBoundingClientRect();
-    const pr = popoverRef.current.getBoundingClientRect();
+      let x = r.right - pr.width;
+      x = Math.min(Math.max(12, x), window.innerWidth - pr.width - 12);
 
-    let x = r.right - pr.width;
-    x = Math.min(Math.max(12, x), window.innerWidth - pr.width - 12);
+      let y = r.bottom + 8;
+      if (y + pr.height > window.innerHeight - 12) {
+        y = r.top - pr.height - 8;
+      }
+      if (y < 12) y = 12;
 
-    let y = r.bottom + 8;
-    if (y + pr.height > window.innerHeight - 12) {
-      y = r.top - pr.height - 8;
-    }
-    if (y < 12) y = 12;
-
-    setCoords({ x, y });
-  }, [isOpen, anchorEl, isShareToWeb, isMoreOptionsOpen, isViewerOptionsOpen]);
+      setCoords((c) => (c.x === x && c.y === y ? c : { x, y }));
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isOpen, anchorEl]);
 
   // Move focus into the popover when it opens and back to the Share button on close.
   useEffect(() => {
@@ -268,7 +392,7 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
       }}
       onClick={(e) => e.stopPropagation()}
     >
-      <style>{`.share-pop button:focus-visible,.share-pop [role=button]:focus-visible{outline:2px solid #C05621;outline-offset:2px}.share-pop button:disabled{cursor:not-allowed}`}</style>
+      <style>{SHARE_POP_CSS}</style>
       {/* Row 1: Share to Web Header & Primary Toggle */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -287,52 +411,17 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
         </div>
 
         {/* Toggle Switch */}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isShareToWeb}
-          aria-label="Share to Web"
-          disabled={isPublishing}
-          onClick={() => {
-            if (isPublishing) return;
-            onToggleShareToWeb(!isShareToWeb);
-          }}
-          style={{
-            position: 'relative',
-            width: '36px',
-            height: '18px',
-            borderRadius: '9999px',
-            backgroundColor: isShareToWeb ? '#C05621' : '#d1d5db',
-            border: 'none',
-            cursor: isPublishing ? 'wait' : 'pointer',
-            opacity: isPublishing ? 0.7 : 1,
-            padding: 0,
-            outline: 'none',
-            flexShrink: 0,
-            transition: 'background-color 0.2s ease',
-          }}
+        <Switch
+          checked={isShareToWeb}
+          label="Share to Web"
           title={isShareToWeb ? 'Turn off public sharing' : 'Turn on public sharing'}
-        >
-          <span
-            style={{
-              position: 'absolute',
-              top: '2px',
-              left: '2px',
-              width: '14px',
-              height: '14px',
-              borderRadius: '50%',
-              backgroundColor: '#ffffff',
-              boxShadow: '0 1px 3px rgba(0, 0, 0, 0.25)',
-              transform: isShareToWeb ? 'translateX(18px)' : 'translateX(0px)',
-              transition: 'transform 0.2s ease',
-            }}
-          />
-        </button>
+          onClick={() => onToggleShareToWeb(!isShareToWeb)}
+        />
       </div>
 
       {/* When Share to Web is ON -> Display Image 4 Content */}
-      {isShareToWeb && (
-        <div style={{ marginTop: '16px' }}>
+      <Collapse open={isShareToWeb}>
+        <div style={{ paddingTop: '16px' }}>
           {/* What's visible on the published page: each one can be switched on
               or off independently. Whichever are on is what visitors see. */}
           <div style={{ paddingBottom: '14px', marginBottom: '14px', borderBottom: '1px solid #f3f4f6' }}>
@@ -396,8 +485,8 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
                 <path d="M6 9l6 6 6-6" />
               </svg>
             </button>
-            {isViewerOptionsOpen && (
-            <div id="share-viewer-options" style={{ marginTop: '12px' }}>
+            <Collapse open={isViewerOptionsOpen}>
+            <div id="share-viewer-options" style={{ paddingTop: '12px' }}>
             {/* All the switches sit side by side in one row. */}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 18px' }}>
             {(
@@ -429,12 +518,11 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={on}
-                    aria-label={row.label}
-                    aria-disabled={on && !arr.some((r) => r.key !== row.key && viewerModes?.[r.key] !== false)}
+                  <Switch
+                    checked={on}
+                    width={35}
+                    label={row.label}
+                    ariaDisabled={on && !arr.some((r) => r.key !== row.key && viewerModes?.[r.key] !== false)}
                     title={
                       on && !arr.some((r) => r.key !== row.key && viewerModes?.[r.key] !== false)
                         ? 'At least one option must stay on'
@@ -448,35 +536,7 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
                       }
                       onToggleViewerMode?.(row.key, !on);
                     }}
-                    style={{
-                      position: 'relative',
-                      width: '35px',
-                      height: '18px',
-                      borderRadius: '9999px',
-                      backgroundColor: on ? '#C05621' : '#d1d5db',
-                      border: 'none',
-                      cursor: 'pointer',
-                      padding: 0,
-                      outline: 'none',
-                      flexShrink: 0,
-                      transition: 'background-color 0.2s ease',
-                    }}
-                  >
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: '2px',
-                        left: '2px',
-                        width: '14px',
-                        height: '14px',
-                        borderRadius: '50%',
-                        backgroundColor: '#ffffff',
-                        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.25)',
-                        transform: on ? 'translateX(17px)' : 'translateX(0px)',
-                        transition: 'transform 0.2s ease',
-                      }}
-                    />
-                  </button>
+                  />
                 </div>
               );
             })}
@@ -485,7 +545,7 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
               Explore 3D models with AR and virtual try-on.
             </p>
             </div>
-            )}
+            </Collapse>
           </div>
 
           {/* Row 2: Private link - restrict access */}
@@ -541,65 +601,25 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
 
           {/* Row 3: Action Buttons (Copy link & Update all changes) */}
           <div style={{ display: 'flex', gap: '10px', marginTop: '16px' }}>
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              style={{
-                flex: 1,
-                height: '34px',
-                backgroundColor: copiedBtn === 'link' ? '#ecfdf5' : '#f3f4f6',
-                color: copiedBtn === 'link' ? '#059669' : '#111827',
-                border: copiedBtn === 'link' ? '1px solid #a7f3d0' : 'none',
-                borderRadius: '8px',
-                fontSize: '11px',
-                fontWeight: 500,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                if (copiedBtn !== 'link') e.currentTarget.style.backgroundColor = '#e5e7eb';
-              }}
-              onMouseLeave={(e) => {
-                if (copiedBtn !== 'link') e.currentTarget.style.backgroundColor = '#f3f4f6';
-              }}
-            >
-              {copiedBtn === 'link' ? 'Copied ✓' : 'Copy link'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onUpdateAllChanges}
-              disabled={isPublishing || publishBtnState === 'updated_success'}
-              style={{
-                flex: 1,
-                height: '34px',
-                backgroundColor: publishBtnState === 'updated_success' ? '#C05621' : '#f3f4f6',
-                color: publishBtnState === 'updated_success' ? '#ffffff' : '#111827',
-                border: 'none',
-                borderRadius: '8px',
-                fontSize: '11px',
-                fontWeight: 500,
-                cursor: isPublishing ? 'wait' : 'pointer',
-                opacity: isPublishing ? 0.8 : 1,
-                transition: 'all 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                if (!isPublishing && publishBtnState !== 'updated_success') {
-                  e.currentTarget.style.backgroundColor = '#e5e7eb';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!isPublishing && publishBtnState !== 'updated_success') {
-                  e.currentTarget.style.backgroundColor = '#f3f4f6';
-                }
-              }}
-            >
-              {publishBtnState === 'updating' || publishBtnState === 'publishing'
-                ? 'Updating…'
-                : publishBtnState === 'updated_success'
-                  ? 'Updated ✓'
-                  : 'Update all changes'}
-            </button>
+            <div style={{ flex: 1, display: 'flex' }}>
+              <ActionButton onClick={handleCopyLink} done={copiedBtn === 'link'}>
+                {copiedBtn === 'link' ? 'Copied ✓' : 'Copy link'}
+              </ActionButton>
+            </div>
+            <div style={{ flex: 1, display: 'flex' }}>
+              <ActionButton
+                onClick={onUpdateAllChanges}
+                disabled={isPublishing || publishBtnState === 'updated_success'}
+                busy={isPublishing}
+                accent={publishBtnState === 'updated_success'}
+              >
+                {publishBtnState === 'updating' || publishBtnState === 'publishing'
+                  ? 'Updating…'
+                  : publishBtnState === 'updated_success'
+                    ? 'Updated ✓'
+                    : 'Update all changes'}
+              </ActionButton>
+            </div>
           </div>
 
           {/* Row 4: More sharing options Toggle Header */}
@@ -628,14 +648,29 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
             <span style={{ fontSize: '11px', fontWeight: 600, color: '#111827' }}>
               More sharing options
             </span>
-            <span style={{ fontSize: '10px', color: '#635a4bff', transition: 'transform 0.2s ease' }}>
-              {isMoreOptionsOpen ? '▲' : '▼'}
-            </span>
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#635a4b"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              style={{
+                flexShrink: 0,
+                transform: isMoreOptionsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                transition: `transform 0.3s ${EASE}`,
+              }}
+            >
+              <path d="M6 9l6 6 6-6" />
+            </svg>
           </div>
 
           {/* Collapsible Content */}
-          {isMoreOptionsOpen && (
-            <div style={{ marginTop: '14px' }}>
+          <Collapse open={isMoreOptionsOpen}>
+            <div style={{ paddingTop: '14px' }}>
               {/* Cloning toggle row */}
               {/* <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -692,114 +727,26 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
                   marginTop: '12px',
                 }}
               >
-                <button
-                  type="button"
-                  onClick={handleCopyEmbedLink}
-                  style={{
-                    height: '34px',
-                    backgroundColor: copiedBtn === 'embed' ? '#ecfdf5' : '#f3f4f6',
-                    color: copiedBtn === 'embed' ? '#059669' : '#111827',
-                    border: copiedBtn === 'embed' ? '1px solid #a7f3d0' : 'none',
-                    borderRadius: '8px',
-                    fontSize: '11px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (copiedBtn !== 'embed') e.currentTarget.style.backgroundColor = '#e5e7eb';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (copiedBtn !== 'embed') e.currentTarget.style.backgroundColor = '#f3f4f6';
-                  }}
-                >
+                <ActionButton onClick={handleCopyEmbedLink} done={copiedBtn === 'embed'}>
                   {copiedBtn === 'embed' ? 'Copied ✓' : 'Copy embed link'}
-                </button>
+                </ActionButton>
 
-                <button
-                  type="button"
-                  onClick={handleCopyIframeCode}
-                  style={{
-                    height: '34px',
-                    backgroundColor: copiedBtn === 'iframe' ? '#ecfdf5' : '#f3f4f6',
-                    color: copiedBtn === 'iframe' ? '#059669' : '#111827',
-                    border: copiedBtn === 'iframe' ? '1px solid #a7f3d0' : 'none',
-                    borderRadius: '8px',
-                    fontSize: '11px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (copiedBtn !== 'iframe') e.currentTarget.style.backgroundColor = '#e5e7eb';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (copiedBtn !== 'iframe') e.currentTarget.style.backgroundColor = '#f3f4f6';
-                  }}
-                >
+                <ActionButton onClick={handleCopyIframeCode} done={copiedBtn === 'iframe'}>
                   {copiedBtn === 'iframe' ? 'Copied ✓' : 'Copy iframe code'}
-                </button>
+                </ActionButton>
 
                 {/* Copy to Framer */}
-                <button
-                  type="button"
-                  onClick={handleCopyToFramer}
-                  style={{
-                    height: '34px',
-                    backgroundColor: copiedBtn === 'framer' ? '#ecfdf5' : '#f3f4f6',
-                    color: copiedBtn === 'framer' ? '#059669' : '#111827',
-                    border: copiedBtn === 'framer' ? '1px solid #a7f3d0' : 'none',
-                    borderRadius: '8px',
-                    fontSize: '11px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '7px',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (copiedBtn !== 'framer') e.currentTarget.style.backgroundColor = '#e5e7eb';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (copiedBtn !== 'framer') e.currentTarget.style.backgroundColor = '#f3f4f6';
-                  }}
-                >
+                <ActionButton onClick={handleCopyToFramer} done={copiedBtn === 'framer'}>
                   <svg width="12" height="15" viewBox="0 0 14 21" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M0 0H14V7H7L0 0Z" fill={copiedBtn === 'framer' ? '#059669' : '#C05621'} />
-                    <path d="M0 7H7L14 14H0V7Z" fill={copiedBtn === 'framer' ? '#059669' : '#C05621'} />
-                    <path d="M0 14H7V21L0 14Z" fill={copiedBtn === 'framer' ? '#059669' : '#C05621'} />
+                    <path d="M0 0H14V7H7L0 0Z" style={{ fill: copiedBtn === 'framer' ? '#059669' : '#C05621' }} />
+                    <path d="M0 7H7L14 14H0V7Z" style={{ fill: copiedBtn === 'framer' ? '#059669' : '#C05621' }} />
+                    <path d="M0 14H7V21L0 14Z" style={{ fill: copiedBtn === 'framer' ? '#059669' : '#C05621' }} />
                   </svg>
                   <span>{copiedBtn === 'framer' ? 'Copied ✓' : 'Copy to Framer'}</span>
-                </button>
+                </ActionButton>
 
                 {/* Copy to Figma */}
-                <button
-                  type="button"
-                  onClick={handleCopyToFigma}
-                  style={{
-                    height: '34px',
-                    backgroundColor: copiedBtn === 'figma' ? '#ecfdf5' : '#f3f4f6',
-                    color: copiedBtn === 'figma' ? '#059669' : '#111827',
-                    border: copiedBtn === 'figma' ? '1px solid #a7f3d0' : 'none',
-                    borderRadius: '8px',
-                    fontSize: '11px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '7px',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (copiedBtn !== 'figma') e.currentTarget.style.backgroundColor = '#e5e7eb';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (copiedBtn !== 'figma') e.currentTarget.style.backgroundColor = '#f3f4f6';
-                  }}
-                >
+                <ActionButton onClick={handleCopyToFigma} done={copiedBtn === 'figma'}>
                   <svg width="10" height="15" viewBox="0 0 38 57" fill="none" style={{ flexShrink: 0 }}>
                     <path d="M19 28.5C19 23.2533 23.2533 19 28.5 19C33.7467 19 38 23.2533 38 28.5C38 33.7467 33.7467 38 28.5 38C23.2533 38 19 33.7467 19 28.5Z" fill="#1ABCFE" />
                     <path d="M0 47.5C0 42.2533 4.25329 38 9.5 38H19V47.5C19 52.7467 14.7467 57 9.5 57C4.25329 57 0 52.7467 0 47.5Z" fill="#0ACF83" />
@@ -808,12 +755,12 @@ export const SharePopover: React.FC<SharePopoverProps> = ({
                     <path d="M0 28.5C0 33.7467 4.25329 38 9.5 38H19V19H9.5C4.25329 19 0 23.2533 0 28.5Z" fill="#A259FF" />
                   </svg>
                   <span>{copiedBtn === 'figma' ? 'Copied ✓' : 'Copy to Figma'}</span>
-                </button>
+                </ActionButton>
               </div>
             </div>
-          )}
+          </Collapse>
         </div>
-      )}
+      </Collapse>
     </div>
   );
 };

@@ -2,6 +2,9 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { SafeUser, Session, RoleType, PermissionCategory, PermissionAction, RolePermissionsMap } from '../types/auth';
 import { authApi, AuthResponse } from '../services/api/authApi';
 import { db } from '../services/db/database';
+import type { GoogleUserProfile } from '../services/auth/googleAuth';
+import { saveLocalProfile, serverAccounts } from '../services/api/serverAccounts';
+import { ServerError } from '../services/api/serverApi';
 
 interface AuthContextType {
   currentUser: SafeUser | null;
@@ -10,13 +13,11 @@ interface AuthContextType {
   isLoading: boolean;
   role: RoleType | null;
   permissions: RolePermissionsMap;
-  login: (email: string, pass: string, rememberMe?: boolean) => Promise<{ success: boolean; error?: string; requiresMfa?: boolean; mfaUserId?: string }>;
-  loginWithGoogle: (profile: any) => Promise<{ success: boolean; error?: string; user?: SafeUser }>;
+  login: (email: string, pass: string, rememberMe?: boolean) => Promise<{ success: boolean; error?: string; errorCode?: string; requiresMfa?: boolean; mfaUserId?: string; user?: SafeUser }>;
+  loginWithGoogle: (profile: GoogleUserProfile) => Promise<{ success: boolean; error?: string; errorCode?: string; user?: SafeUser }>;
   verifyMfa: (userId: string, codeOrBackup: string, isBackupCode?: boolean) => Promise<AuthResponse>;
-  register: (data: any) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   refreshUser: () => void;
-  setAuthSession: (user: SafeUser, session: Session) => void;
   hasPermission: (category: PermissionCategory, action: PermissionAction) => boolean;
   isRole: (role: RoleType) => boolean;
 }
@@ -61,12 +62,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [currentSession]);
 
-  const setAuthSession = (user: SafeUser, session: Session) => {
-    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-    localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
-    setCurrentUser(user);
-    setCurrentSession(session);
-  };
+  // This browser remembers who was signed in, but the server decides: a removed
+  // or suspended account, or an expired sign-in, ends here. Without a connection
+  // the editor stays usable.
+  useEffect(() => {
+    if (!currentUser) return;
+    let cancelled = false;
+    serverAccounts
+      .me()
+      .then((account) => {
+        if (cancelled) return;
+        if (account.email !== currentUser.email.toLowerCase()) throw new ServerError(401, 'Signed in as someone else.');
+        setCurrentUser(saveLocalProfile(account));
+      })
+      .catch((err) => {
+        if (cancelled || !(err instanceof ServerError) || err.status !== 401) return;
+        setCurrentUser(null);
+        setCurrentSession(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Only for the sign-in remembered from before; a new one was just checked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const refreshUser = () => {
     try {
@@ -75,8 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (savedUser) {
         const parsed = JSON.parse(savedUser);
         const fresh = db.getUserById(parsed.id);
-        const safe = fresh ? (({ passwordHash: _, ...s }) => s)(fresh) : parsed;
-        setCurrentUser(safe);
+        setCurrentUser(fresh || parsed);
       }
       if (savedSession) {
         setCurrentSession(JSON.parse(savedSession));
@@ -85,10 +103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (currentUser) {
       const fresh = db.getUserById(currentUser.id);
-      if (fresh) {
-        const { passwordHash: _, ...safe } = fresh;
-        setCurrentUser(safe);
-      }
+      if (fresh) setCurrentUser(fresh);
     }
   };
 
@@ -100,20 +115,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCurrentUser(res.user);
         const session = db.getSessions().find((s) => s.id === res.sessionId) || null;
         setCurrentSession(session);
-        return { success: true };
+        return { success: true, user: res.user };
       }
       return {
         success: false,
         error: res.error,
         requiresMfa: res.requiresMfa,
         mfaUserId: res.mfaUserId,
+        errorCode: res.errorCode,
       };
     } finally {
       setIsLoading(false);
     }
   };
 
-  const loginWithGoogle = async (profile: any) => {
+  const loginWithGoogle = async (profile: GoogleUserProfile) => {
     setIsLoading(true);
     try {
       const res = await authApi.loginWithGoogle(profile);
@@ -123,7 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCurrentSession(session);
         return { success: true, user: res.user };
       }
-      return { success: false, error: res.error };
+      return { success: false, error: res.error, errorCode: res.errorCode };
     } finally {
       setIsLoading(false);
     }
@@ -139,19 +155,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCurrentSession(session);
       }
       return res;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const register = async (data: any) => {
-    setIsLoading(true);
-    try {
-      const res = await authApi.register(data);
-      if (res.success && res.user) {
-        return { success: true };
-      }
-      return { success: false, error: res.error };
     } finally {
       setIsLoading(false);
     }
@@ -233,10 +236,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         loginWithGoogle,
         verifyMfa,
-        register,
         logout,
         refreshUser,
-        setAuthSession,
         hasPermission,
         isRole,
       }}

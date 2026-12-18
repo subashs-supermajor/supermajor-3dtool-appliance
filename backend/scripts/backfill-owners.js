@@ -16,7 +16,7 @@ const NOT_USER_FOLDERS = new Set(['projects/', 'drafts/', 'models/', 'assets/'])
 const apply = process.argv.includes('--apply');
 
 if (!s3) {
-  console.error('No AWS credentials found (backend/.env or frontend/.env).');
+  console.error('No AWS credentials found (backend/.env).');
   process.exit(1);
 }
 

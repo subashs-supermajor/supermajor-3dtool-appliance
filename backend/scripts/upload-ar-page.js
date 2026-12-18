@@ -28,7 +28,7 @@ if (!apply) {
   process.exit(0);
 }
 if (!s3) {
-  console.error('No AWS credentials found (backend/.env or frontend/.env).');
+  console.error('No AWS credentials found (backend/.env).');
   process.exit(1);
 }
 

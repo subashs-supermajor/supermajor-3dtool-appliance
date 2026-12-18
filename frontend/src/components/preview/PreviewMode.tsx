@@ -1,3 +1,4 @@
+import { hotspotLinkProps, safeLink } from '../../utils/safeLink';
 import React, { useRef, useState } from 'react';
 import { ModelItem, SceneConfig } from '../../types';
 import { ChevronLeftIcon, ChevronDownIcon, EditIcon, BoxIcon } from '../icons';
@@ -14,6 +15,7 @@ import { SHARED_ORBIT_CONFIG, applySharedOrbitControls, beginSmoothGlide, shorte
 import { getEffectiveVariantSettings } from '../../utils/variantIsolation';
 import { resetModelTransforms } from '../../utils/animationEngine';
 import { copyToClipboard } from '../../utils/clipboard';
+import { arPlacementOf } from '../../utils/productTypes';
 import { FloorStage } from '../common/FloorStage';
 
 interface PreviewModeProps {
@@ -447,9 +449,9 @@ export const PreviewMode: React.FC<PreviewModeProps> = ({
           interaction-prompt="none"
           ar
           ar-modes="webxr scene-viewer quick-look"
-          ar-scale="auto"
+          ar-scale="fixed"
           bounds="tight"
-          ar-placement={config.ar?.placement?.toLowerCase() === 'wall' ? 'wall' : 'floor'}
+          ar-placement={arPlacementOf(config, model.name) === 'Wall' ? 'wall' : 'floor'}
         >
           {/* Feature hotspots scoped to the active model / variant */}
           {getScopedHotspots(config, model.id, { includeHidden: false, activeVariantId }).map((h, i) => {
@@ -545,9 +547,7 @@ export const PreviewMode: React.FC<PreviewModeProps> = ({
                     {/* Optional Interactive CTA Button */}
                     {h.buttonText && (
                       <a
-                        href={h.buttonUrl || '#'}
-                        target={h.buttonUrl && h.buttonUrl.startsWith('http') ? '_blank' : '_self'}
-                        rel="noreferrer"
+                        {...hotspotLinkProps(h.buttonUrl)}
                         className="hs-card-btn"
                         style={{
                           display: 'block',
@@ -564,7 +564,7 @@ export const PreviewMode: React.FC<PreviewModeProps> = ({
                           transition: 'opacity 0.15s ease',
                         }}
                         onClick={(e) => {
-                          if (!h.buttonUrl || h.buttonUrl === '#') {
+                          if (!safeLink(h.buttonUrl)) {
                             e.preventDefault();
                             showToast(`Feature: ${h.buttonText}`);
                           }

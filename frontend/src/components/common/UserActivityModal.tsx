@@ -1,3 +1,4 @@
+import { safeLink } from '../../utils/safeLink';
 import React, { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { ConfirmationModal } from './ConfirmationModal';
@@ -170,7 +171,7 @@ export const UserActivityModal: React.FC<UserActivityModalProps> = ({ user, canM
                           {i + 1}. {v.projectName}
                         </div>
                         <a
-                          href={v.publishedUrl}
+                          href={safeLink(v.publishedUrl)}
                           target="_blank"
                           rel="noreferrer"
                           className="mono"
@@ -183,7 +184,7 @@ export const UserActivityModal: React.FC<UserActivityModalProps> = ({ user, canM
                           {v.updatedAt !== v.createdAt && <span> (edited)</span>}
                         </div>
                       </div>
-                      <a href={v.publishedUrl} target="_blank" rel="noreferrer" className="btn btn-gh" style={{ padding: '4px' }} title="Open">
+                      <a href={safeLink(v.publishedUrl)} target="_blank" rel="noreferrer" className="btn btn-gh" style={{ padding: '4px' }} title="Open">
                         <LinkIcon size={14} />
                       </a>
                       {canManageVisits && (

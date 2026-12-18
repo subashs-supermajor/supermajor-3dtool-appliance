@@ -1,5 +1,5 @@
 /**
- * Where to send someone right after they sign in, verify MFA or finish sign-up.
+ * Where to send someone right after they sign in or verify MFA.
  *
  *  - Super admins and admins land on their dashboard.
  *  - Everyone else enters the 3D tool on a fresh project (new project id +
@@ -24,7 +24,7 @@ export const getRoleHome = (role?: RoleType | null): string => {
 
 export const getPostAuthRedirect = (role?: RoleType | null, returnUrl?: string | null): string => {
   // Same-origin relative paths only — never bounce to another site.
-  const safe = returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('//') ? returnUrl : null;
+  const safe = returnUrl && /^\/(?![/\\])/.test(returnUrl) && !/[\t\r\n]/.test(returnUrl) ? returnUrl : null;
   if (safe && !STUDIO_PATH.test(safe)) return safe;
   return getRoleHome(role);
 };

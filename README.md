@@ -71,18 +71,18 @@ try-on is being built separately; the plan for combining the two into one site
 │       ├── pages/
 │       │   ├── studio/        The editor / workspace (StudioWorkspacePage)
 │       │   ├── common/        Published product page, AR product experience, profile, settings
-│       │   ├── auth/          Sign in, sign up, verify email, MFA, password reset
+│       │   ├── auth/          Sign in, MFA, password help
 │       │   ├── admin/, superAdmin/, user/
 │       ├── components/
 │       │   ├── editor/        Editor UI: header, main menu, 3D stage, left panel, right-panel inspectors
 │       │   ├── ar/            AR placement, room-fit check, measurement overlays
 │       │   ├── common/, layout/, shell/, auth/, modals/, preview/, views/, icons/
 │       ├── services/
-│       │   ├── publishService.ts  Publishing (local-first, then S3), reading published projects
+│       │   ├── publishService.ts  Publishing (local-first, then the server), reading published projects
 │       │   ├── modelExport.ts     Export to GLB / glTF / USDZ / OBJ / STL
 │       │   ├── ar/            AR capability detection, Scene Viewer hand-off, AR copies, fit check
-│       │   ├── api/, db/      Users, roles, sessions, audit (currently a browser-side store — see limitations)
-│       │   ├── aws/           S3 / DynamoDB helpers and settings
+│       │   ├── api/, db/      Server client (sign-in, accounts); profiles, roles, audit in the browser — see limitations
+│       │   ├── aws/           Bucket address settings, local records
 │       │   └── animation/     Turntable and video export
 │       ├── state/store.tsx    App state: projects, models, archive, environments, defaults
 │       ├── utils/             Materials, variants, snapshots, scene defaults, hotspots, etc.
@@ -91,9 +91,11 @@ try-on is being built separately; the plan for combining the two into one site
 ├── backend/                   Express API (publish API, settings API, serves frontend/dist in production)
 │   ├── package.json           Backend dependencies and scripts
 │   ├── index.js               Routes
+│   ├── auth.js, accounts.js   Sign-in, sessions, who may do what
+│   ├── publishRules.js        What may be published, and where
 │   ├── s3.js, dynamo.js       AWS clients
-│   ├── env.js                 Loads backend/.env, then frontend/.env as fallback
-│   ├── data/                  Local file fallback for workspace settings
+│   ├── env.js                 Loads backend/.env
+│   ├── data/                  Accounts, local copy of workspace settings (not in git)
 │   └── scripts/               One-off maintenance scripts (S3 CORS, owner backfill, AR page upload)
 └── docs/                      Integration plan, project flow, presentation
 ```
@@ -106,7 +108,7 @@ try-on is being built separately; the plan for combining the two into one site
 
 | Path | Page | Access |
 |---|---|---|
-| `/login`, `/signup`, `/create-account`, `/verify-email`, `/forgot-password`, `/reset-password`, `/mfa-verify` | Authentication | Public |
+| `/login`, `/forgot-password`, `/mfa-verify` | Authentication | Public |
 | `/projects`, `/studio` | Workspace and editor (`?mode=editor&projectId=…&modelId=…`) | Signed in |
 | `/:username/:projectSlug` | **Published product page** (the shareable link) | Public |
 | `/v/:id`, `/e/:id`, `/published/:id`, `/experience/:id` | Older / embed forms of the published page (`?embed=true` for iframes) | Public |
@@ -170,24 +172,40 @@ After sign-in, Super Admins land on `/super-admin/dashboard`, Admins on
 not have to, and in production it also serves the built frontend from `frontend/dist/`
 (one deployment, same origin, no CORS).
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/health` | Readiness: `{ configured }` |
-| GET / POST | `/api/workspace-settings` | Workspace settings (DynamoDB, file fallback in `backend/data/`) |
-| POST | `/api/publish/:projectId/asset` | Upload one file (multipart `file` + `hash`); skipped when unchanged |
-| POST | `/api/publish/:projectId` | Write the project's `project.json` and update the index |
-| GET | `/api/published/:id` | Return a published `project.json` (by project id, model id or `username/slug`) |
-| `*` | everything else | `frontend/dist/index.html` (single-page app) |
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | `/api/health` | Everyone | Readiness: `{ ok, configured }` |
+| GET | `/api/published/:id` | Everyone | Return a published `project.json` (by project id, model id or `username/slug`) |
+| POST | `/api/auth/login`, `/google`, `/logout` | Everyone | Sign in (password or Google) and out |
+| GET / POST | `/api/auth/me`, `/password` | Signed in | Who am I; change my password |
+| GET / POST / PATCH / DELETE | `/api/accounts` | Admins | Manage accounts (Admins: only users they added) |
+| GET / POST | `/api/workspace-settings` | Signed in | Own settings; the shared 3D Spec Rules are public to read, admins change them |
+| POST | `/api/publish/:projectId/asset` | Signed in | Upload one file (multipart `file`, `key`, `hash`); skipped when unchanged |
+| POST | `/api/publish/:projectId/upload-link` | Signed in | One-time link to send a large file straight to the bucket |
+| POST | `/api/publish/:projectId` | Signed in | Write the project's `project.json` and update the index |
+| GET | `/api/diagnostics` | Super Admin | Can the server reach S3 and DynamoDB? |
 
-**Static hosting without the server.** The app also runs from a plain S3 static
-website. Publishing then uploads straight from the browser to the S3 bucket, and
-the published page reads `project.json` directly from S3 (it skips `/api` on
-static hosting).
+Users publish only into their own `{username}/` folder; Super Admins into any.
+Requests that change something need the header `X-Requested-With: supermajor`.
+
+### Accounts
+
+There is no public sign-up. Create people with the command below or in the Users
+page. Anyone with an account can also sign in with Google if it is a Google
+address; `--google` makes an account without a password.
+
+```bash
+npm run account -- add you@company.com --role SUPER_ADMIN   # prints a password once
+npm run account -- add name@gmail.com --google              # Google sign-in only
+npm run account -- list
+npm run account -- password name@company.com                # sets and prints a new one
+npm run account -- disable name@company.com                 # also: enable, remove, role
+```
 
 Maintenance scripts (dry run by default, `--apply` to write):
 
 ```bash
-npm run s3:cors                 # apply the bucket CORS rules
+npm run s3:cors -- https://your-site   # let the site upload large models to the bucket
 npm run s3:backfill-owners      # record which user folder each owner uses
 ```
 
@@ -243,7 +261,8 @@ Requirements: Node.js 18+.
 ```bash
 npm install
 cp frontend/.env.example frontend/.env  # frontend settings (no secrets)
-cp backend/.env.example backend/.env    # backend settings: real AWS keys go here only
+cp backend/.env.example backend/.env    # backend settings: AWS keys and AUTH_SECRET go here only
+npm run account -- add you@company.com --role SUPER_ADMIN
 npm run dev:all                         # Vite on :3000 + API on :4000 (Vite proxies /api)
 ```
 
@@ -257,7 +276,7 @@ Other scripts:
 | `npm run server` | Backend only |
 | `npm run build` | Type-check and build to `frontend/dist/` |
 | `npm start` | Serve `frontend/dist/` and the API from one Node process |
-| `npm run test:ar` | Unit tests (AR fit check, browser support) |
+| `npm test` | All tests (server and frontend) |
 
 ---
 
@@ -268,10 +287,18 @@ Other scripts:
 environment variables below. Put it behind HTTPS (required for WebXR AR and for
 camera access).
 
-**Option B — static S3 website.** Upload `frontend/dist/` to the website bucket:
-upload `assets/` first, then `index.html` with `Cache-Control: no-cache`, and keep
-old `assets/` files for a while so open tabs don't break. Note that S3 website
-endpoints are HTTP only; add CloudFront for HTTPS.
+On Vercel (`vercel.json`) there is no permanent disk: set `AUTH_ACCOUNTS` to the
+output of `npm run account -- export`, and update it after every account change.
+Accounts can't be changed from the Users page there, and people can't change their
+own password. Requests over about 4.5 MB are refused, so large models go straight to
+the bucket; allow that once with `npm run s3:cors -- https://your-site --apply`.
+
+**Option B — website and server on different addresses.** Build the frontend with
+`VITE_PUBLISH_API_URL=https://your-server/api`, set `ALLOWED_ORIGINS` on the server
+to the website's address, and use HTTPS for both. Upload `frontend/dist/` with
+`assets/` first, then `index.html` with `Cache-Control: no-cache`, and keep old
+`assets/` files for a while so open tabs don't break. Published pages keep working
+without the server; signing in and publishing don't.
 
 ---
 
@@ -284,7 +311,8 @@ endpoints are HTTP only; add CloudFront for HTTPS.
 
 **Backend (`backend/.env`):** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 `AWS_REGION`, `S3_BUCKET`, `S3_PUBLIC_BASE_URL`, `DYNAMODB_SETTINGS_TABLE`,
-`PORT`. See [backend/.env.example](backend/.env.example).
+`PORT`, and for sign-in `AUTH_SECRET` (required), `GOOGLE_CLIENT_ID`, `DATA_DIR`,
+`AUTH_ACCOUNTS`, `TRUST_PROXY`, `ALLOWED_ORIGINS`. See [backend/.env.example](backend/.env.example).
 
 The S3 bucket needs public read on published files and a CORS rule allowing the
 site's origin (`npm run s3:cors`).
@@ -293,7 +321,8 @@ site's origin (`npm run s3:cors`).
 
 ## Testing
 
-- `npm run test:ar` — unit tests (Node's built-in test runner).
+- `npm test` — server tests (against a stand-in for S3) and frontend unit tests.
+- GitHub Actions runs the tests, the build and a dependency check on every pull request.
 - `npm run build` — TypeScript type-check plus production build.
 - Feature checks during development were done with Playwright scripts against a
   local build (desktop and emulated Android / iPhone).
@@ -304,15 +333,13 @@ site's origin (`npm run s3:cors`).
 
 These matter for the integration and for production:
 
-1. **Accounts and projects live in the browser.** Sign-in, users, roles,
-   sessions, audit logs and the project list are stored in `localStorage` /
-   IndexedDB (`frontend/src/services/db`, `frontend/src/services/api`). They are not shared between
-   devices or people. Only published projects (S3) and workspace settings
-   (DynamoDB) are server-side. A real backend for accounts and projects is the
-   first step of the integration plan.
-2. **AWS keys in the browser.** The direct browser→S3 publish path reads
-   `VITE_AWS_*` keys, which end up in the public JavaScript. Use the server publish
-   API in production and **rotate any key that was ever in a `VITE_` variable**.
+1. **Projects live in the browser.** Draft projects, custom role permissions, the
+   audit log and two-factor codes are stored in `localStorage` / IndexedDB. They
+   aren't shared between devices, and the person using the browser can change them.
+   Accounts, roles and published projects are on the server. In particular,
+   two-factor codes are **not** checked by the server yet.
+2. **Sign-in attempts are counted per server process**, so on serverless hosts the
+   limit is looser than it looks.
 3. **HTTP hosting.** The S3 website endpoint is HTTP only, so in-page WebXR AR is
    unavailable there (Android falls back to Scene Viewer). Serve over HTTPS.
 4. **Google Scene Viewer limits.** Files over ~10 MB or ~100k triangles get a

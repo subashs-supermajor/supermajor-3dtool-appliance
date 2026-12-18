@@ -110,3 +110,16 @@ console.error = (...args: any[]) => {
 window.addEventListener('vite:preloadError', (event) => {
   if (reloadForNewVersion()) event.preventDefault();
 });
+
+// The app-styled dropdown list (global.css) passes its key presses on to the
+// page, which a browser's own list never did: Esc would also close the menu or
+// dialog behind it, and letters would run editor shortcuts.
+if (CSS.supports('selector(select:open)')) {
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if ((event.target as Element | null)?.closest?.('select')?.matches(':open')) event.stopPropagation();
+    },
+    true
+  );
+}

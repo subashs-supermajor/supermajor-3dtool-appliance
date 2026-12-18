@@ -39,14 +39,12 @@ class DatabaseService {
   // --- Users ---
   getUsers(): User[] {
     const users = this.getItem<User[]>('users', INITIAL_USERS);
-    // Readable passwords left by older versions are dropped. Seeded demo
-    // accounts still on a placeholder hash keep theirs until their first
-    // sign-in, which replaces it with a real hash (see authApi).
+    // Passwords are only kept on the server; ones left by older versions are dropped.
     let changed = false;
     const cleaned = users.map((u) => {
-      if (u.plainPassword === undefined || /^sm_hash_(superadmin|admin|user)_sec$/.test(u.passwordHash || '')) return u;
+      if (!('passwordHash' in u) && !('plainPassword' in u)) return u;
       changed = true;
-      const { plainPassword: _dropped, ...rest } = u;
+      const { passwordHash: _hash, plainPassword: _plain, ...rest } = u as User & { passwordHash?: string; plainPassword?: string };
       return rest as User;
     });
     if (changed) this.setItem('users', cleaned);
@@ -297,60 +295,6 @@ class DatabaseService {
     return this.getItem<Organization[]>('organizations', INITIAL_ORGANIZATIONS);
   }
 
-  // --- Tokens (Verification & Reset) ---
-  saveVerificationToken(email: string, tokenOrOtp: string, expiresMinutes: number = 60): void {
-    const tokens = this.getItem<Record<string, { token: string; expiresAt: number }>>('verify_tokens', {});
-    tokens[email.toLowerCase()] = {
-      token: tokenOrOtp,
-      expiresAt: Date.now() + expiresMinutes * 60 * 1000,
-    };
-    this.setItem('verify_tokens', tokens);
-  }
-
-  getVerificationToken(email: string): { token: string; expiresAt: number } | undefined {
-    const tokens = this.getItem<Record<string, { token: string; expiresAt: number }>>('verify_tokens', {});
-    return tokens[email.toLowerCase()];
-  }
-
-  removeVerificationToken(email: string): void {
-    const tokens = this.getItem<Record<string, { token: string; expiresAt: number }>>('verify_tokens', {});
-    delete tokens[email.toLowerCase()];
-    this.setItem('verify_tokens', tokens);
-  }
-
-  savePasswordResetToken(email: string, token: string, expiresMinutes: number = 30): void {
-    const tokens = this.getItem<Record<string, { token: string; email?: string; expiresAt: number }>>('reset_tokens', {});
-    tokens[token] = {
-      token,
-      email: email.toLowerCase(),
-      expiresAt: Date.now() + expiresMinutes * 60 * 1000,
-    };
-    // Also map by email for easy lookup
-    tokens['email_' + email.toLowerCase()] = {
-      token,
-      expiresAt: Date.now() + expiresMinutes * 60 * 1000,
-    };
-    this.setItem('reset_tokens', tokens);
-  }
-
-  /** Returns the email a valid reset token was issued for and invalidates the token. */
-  consumePasswordResetToken(token: string): string | null {
-    const tokens = this.getItem<Record<string, { token: string; email?: string; expiresAt: number }>>('reset_tokens', {});
-    const record = tokens[token];
-    if (!record || !record.email || record.expiresAt <= Date.now()) return null;
-    delete tokens[token];
-    delete tokens['email_' + record.email];
-    this.setItem('reset_tokens', tokens);
-    return record.email;
-  }
-
-  verifyPasswordResetToken(token: string): boolean {
-    const tokens = this.getItem<Record<string, { token: string; expiresAt: number }>>('reset_tokens', {});
-    const record = tokens[token];
-    if (!record) return false;
-    return record.expiresAt > Date.now();
-  }
-
   // --- Workspace Team Invitations ---
   getInvitations(): WorkspaceInvitation[] {
     return this.getItem<WorkspaceInvitation[]>('workspace_invitations', []);
@@ -591,6 +535,14 @@ class DatabaseService {
     const all = this.getItem<UserNotification[]>('user_notifications', []);
     const updated = all.map((n) => (n.id === id ? { ...n, read: true } : n));
     this.setItem('user_notifications', updated);
+    try {
+      window.dispatchEvent(new CustomEvent('sm_notifications_updated'));
+    } catch {}
+  }
+
+  removeNotification(id: string): void {
+    const all = this.getItem<UserNotification[]>('user_notifications', []);
+    this.setItem('user_notifications', all.filter((n) => n.id !== id));
     try {
       window.dispatchEvent(new CustomEvent('sm_notifications_updated'));
     } catch {}

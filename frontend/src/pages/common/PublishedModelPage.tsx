@@ -1,4 +1,5 @@
-﻿import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { hotspotLinkProps, safeLink } from '../../utils/safeLink';
+import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
@@ -29,7 +30,8 @@ import { ModelViewerLoader, ModelLoadingStage } from '../../components/common/Mo
 import { FloatingVariantBar } from '../../components/common/FloatingVariantBar';
 import { getARCapability, getARCapabilitySync } from '../../services/ar/arCapability';
 import { getArBrowserHelp, getOpenInChromeUrl } from '../../services/ar/browserSupport';
-import { getArLiteUrl, openSceneViewer } from '../../services/ar/sceneViewer';
+import { buildArPageUrl, getArLiteUrl } from '../../services/ar/sceneViewer';
+import { arPlacementOf, productTypeOf } from '../../utils/productTypes';
 import { getDomainAuthorizationStatus, normalizeDomain } from '../../utils/domainSecurity';
 import { copyToClipboard } from '../../utils/clipboard';
 import { ArrowLeft, Box, X } from 'lucide-react';
@@ -230,7 +232,6 @@ export const PublishedModelPage: React.FC = () => {
   const [groundAnchorPos, setGroundAnchorPos] = useState<string | null>(null);
   const initialMaterialsRef = useRef<Map<string, any>>(new Map());
   const hasInitializedCameraRef = useRef<boolean>(false);
-  const arAutoScaleRef = useRef<string>('1 1 1');
   const [modelLoadingStage, setModelLoadingStage] = useState<ModelLoadingStage>('loading_model');
   const [downloadProgress, setDownloadProgress] = useState<number>(0);
   const [modelErrorMessage, setModelErrorMessage] = useState<string | null>(null);
@@ -979,87 +980,76 @@ export const PublishedModelPage: React.FC = () => {
     setCopiedArLink(false);
   };
 
-  // Native AR apps (Scene Viewer, Quick Look) open over the browser, which hides
-  // this page. If the app doesn't open within a generous wait (the Google app
-  // can take a while to start), say so instead of leaving the visitor waiting.
-  // Should the app open after all, the notice goes.
-  const arLeftPageRef = useRef(false);
-  const arLaunchTimerRef = useRef<number | null>(null);
-  const [arLaunchFailed, setArLaunchFailed] = useState(false);
-  const arFailShownRef = useRef(false);
-  // Google's AR viewer can open and quit again at once (a problem in the Google
-  // app or Google Play Services for AR on that phone). Coming back that quickly
-  // offers the other route into AR instead of silently showing the page again.
-  const [arQuickClosed, setArQuickClosed] = useState(false);
-  const arWatchingRef = useRef(false);
-  const arHiddenAtRef = useRef(0);
-  const failNativeArLaunch = () => {
-    if (arLaunchTimerRef.current) window.clearTimeout(arLaunchTimerRef.current);
-    arLaunchTimerRef.current = null;
-    arFailShownRef.current = true;
-    setArLaunchFailed(true);
-    showArFallback();
-  };
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === 'visible') {
-        if (arWatchingRef.current && arHiddenAtRef.current) {
-          const away = Date.now() - arHiddenAtRef.current;
-          arWatchingRef.current = false;
-          arHiddenAtRef.current = 0;
-          // After the page's own return-from-AR handling has run.
-          if (away < 4000) window.setTimeout(() => {
-            setArQuickClosed(true);
-            showArFallback();
-          }, 0);
-        }
-        return;
-      }
-      if (document.visibilityState !== 'hidden') return;
-      if (arWatchingRef.current && !arHiddenAtRef.current) arHiddenAtRef.current = Date.now();
-      arLeftPageRef.current = true;
-      if (arLaunchTimerRef.current) window.clearTimeout(arLaunchTimerRef.current);
-      arLaunchTimerRef.current = null;
-      if (arFailShownRef.current) {
-        arFailShownRef.current = false;
-        setArLaunchFailed(false);
-        setShowArModal(false);
-      }
-    };
-    document.addEventListener('visibilitychange', onHide);
-    window.addEventListener('pagehide', onHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onHide);
-      window.removeEventListener('pagehide', onHide);
-      if (arLaunchTimerRef.current) window.clearTimeout(arLaunchTimerRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const watchNativeArLaunch = () => {
-    arLeftPageRef.current = false;
-    arWatchingRef.current = true;
-    arHiddenAtRef.current = 0;
-    if (arLaunchTimerRef.current) window.clearTimeout(arLaunchTimerRef.current);
-    arLaunchTimerRef.current = window.setTimeout(() => {
-      arLaunchTimerRef.current = null;
-      if (!arLeftPageRef.current && document.visibilityState === 'visible') failNativeArLaunch();
-    }, 9000);
+  // What the product is fixes where it goes: a fridge on the floor, an AC high
+  // on the wall, a ceiling fan on the ceiling.
+  const arTypeOf = (m?: PublishedModel | null) => productTypeOf(m?.cfg, m?.name, publishedProject?.name);
+  const arPlaceOf = (m?: PublishedModel | null) => arPlacementOf(m?.cfg, m?.name, publishedProject?.name);
+
+  // Android opens the AR page (public/ar.html), which checks the space and
+  // switches variants over the camera. Null on iPhones and computers, and in
+  // browsers that can't open it. There is no other way into AR on Android: the
+  // others can't check the space or keep the product to its own surface.
+  const getArPageUrl = (): string | null => {
+    if (arCap.platform !== 'android' || browserHelp.needsDifferentBrowser) return null;
+    const placement = arPlaceOf(activePubModel);
+    const file = getArLiteUrl(activePubModel, activeVariantId) || resolvedSrc;
+    if (!/^https:\/\//i.test(file)) return null;
+    const variants = availableOptions.flatMap((o) => {
+      const m = pubModels.find((x) => x.id === o.id || (x.cfg.variants || []).some((v) => v.id === o.id));
+      // A colour without its own file would show the wrong finish in AR, and a
+      // model for another surface can't take this one's place.
+      if (!m || arPlaceOf(m) !== placement || o.isColorSwatch) return [];
+      const vs = m.cfg.variants || [];
+      const ownId = vs.length === 1 ? vs[0].id : o.id;
+      const own = m.assets.variants?.[ownId];
+      return [{
+        id: o.id,
+        label: o.label,
+        hex: o.hex,
+        image: o.customImage || o.thumbnail || o.image,
+        file: getArLiteUrl(m, own ? ownId : null) || own?.url || o.src || '',
+        hidden: partsNotShown({
+          hiddenParts: getEffectiveVariantSettings(m.cfg, ownId).hiddenParts,
+          deletedMaterials: m.cfg.deletedMaterials,
+        }),
+      }];
+    });
+    const back = new URL(window.location.href);
+    back.searchParams.delete('mode');
+    back.hash = '';
+    return buildArPageUrl(file, {
+      title: arPageTitle,
+      placement,
+      high: arTypeOf(activePubModel)?.high,
+      size: arPageSize,
+      orbit: arPageOrbit,
+      back: back.href,
+      variants,
+      activeVariantId: activeVariantObj?.id,
+    });
   };
 
-  // The file Google Scene Viewer should open, when this is an Android phone
-  // without in-page AR (always the case on an http:// address); otherwise null.
-  const getSceneViewerFile = (): string | null => {
-    if (arCap.platform !== 'android' || arCap.webxrArSupported === true || browserHelp.needsDifferentBrowser) return null;
-    const fileUrl = getArLiteUrl(activePubModel, activeVariantId) || resolvedSrc;
-    return /^https:\/\//i.test(fileUrl) ? fileUrl : null;
-  };
-  const sceneViewerFile = getSceneViewerFile();
   const handleLaunchAR = () => {
     const pmv = pmvRef.current;
-    setArLaunchFailed(false);
-    setArQuickClosed(false);
+    const arPage = getArPageUrl();
+    if (arPage) {
+      setShowArModal(false);
+      // Inside another site's frame, only this site's own address may open AR.
+      if (window.parent !== window && new URL(arPage).origin !== window.location.origin) window.open(arPage, '_blank');
+      else window.location.assign(arPage);
+      return;
+    }
+    if (arCap.platform === 'android') {
+      showArFallback();
+      return;
+    }
+    if (arCap.platform === 'ios' && arPlaceOf(activePubModel) === 'Ceiling') {
+      setIsArViewMode(false);
+      showToast("iPhones can't place products on the ceiling. Use an Android phone to see this one in your room.");
+      return;
+    }
     // model-viewer resolves `canActivateAR` from the ar-modes cascade
-    // (webxr → scene-viewer → quick-look). `arCap.canUseNativeAR` is our own
+    // (Quick Look on iPhones). `arCap.canUseNativeAR` is our own
     // platform/capability read. Try native AR if EITHER says it's possible —
     // only go straight to the QR modal when neither does.
     const nativePossible = Boolean(pmv?.canActivateAR) || (arCap.canUseNativeAR && !browserHelp.needsDifferentBrowser);
@@ -1072,21 +1062,6 @@ export const PublishedModelPage: React.FC = () => {
       return;
     }
 
-    // Android without in-page AR (always the case on an http:// address) hands
-    // off to Google Scene Viewer. It is opened here, inside the tap, rather than
-    // through model-viewer, so it gets the lighter AR copy when there is one (the
-    // full file can crash the Google app: "Google keeps stopping") and the page
-    // stays as it is underneath.
-    const usesInPageAr = arCap.webxrArSupported === true;
-    if (sceneViewerFile) {
-      // Straight into AR from this tap; Back from AR returns to this 3D viewer.
-      setArAutoLaunchPending(false);
-      setShowArModal(false);
-      watchNativeArLaunch();
-      openSceneViewer(sceneViewerFile);
-      return;
-    }
-
     if (resolvedSrc && pmv.src !== resolvedSrc) {
       pmv.src = resolvedSrc;
     }
@@ -1095,12 +1070,7 @@ export const PublishedModelPage: React.FC = () => {
       applyVariantColor(pmv, activeVariantObj.hex);
     }
     normalizeModelMaterials(pmv, { ...activeConfig, scene: effectiveSettings.scene, materials: effectiveSettings.materials });
-    // Only in-page AR (WebXR) draws inside this page. Quick Look / Scene Viewer
-    // open their own screen, so the product page stays as it is behind them.
-    // (Quick Look opens over Safari without hiding the page, so it can't be watched.)
-    arLeftPageRef.current = false;
-    if (usesInPageAr) setIsArViewMode(true);
-    else if (arCap.platform === 'android') watchNativeArLaunch();
+    // Quick Look opens its own screen; the product page stays as it is behind it.
 
     // activateAR() rejects if the session can't start (permission denied,
     // WebXR/Scene Viewer/Quick Look all unavailable, user cancels the prompt).
@@ -1216,10 +1186,12 @@ export const PublishedModelPage: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, [isArViewMode, isArActive, arAutoLaunchPending, exitArToViewer]);
 
-  // When returning to the browser window from an external native AR session (Scene Viewer / Quick Look):
+  // When returning to the browser window from an external native AR session (Quick Look):
   // Ensure the page restores the 3D viewer instead of sitting in an intermediate screen.
+  const arLeftPageRef = useRef(false);
   useEffect(() => {
     const handleWindowReturn = () => {
+      if (document.visibilityState === 'hidden') arLeftPageRef.current = true;
       // Only after the page was really left: a window "focus" also fires when
       // Chrome's camera/AR permission prompt closes, before WebXR has started.
       if (document.visibilityState === 'visible' && arLeftPageRef.current && (isArViewMode || isArActive || arAutoLaunchPending)) {
@@ -1519,41 +1491,6 @@ export const PublishedModelPage: React.FC = () => {
       }
       normalizeModelMaterials(pmv, { ...activeConfig, scene: effectiveSettings.scene, materials: effectiveSettings.materials });
 
-      // Compute (but do NOT apply) an AR-only unit-correction scale from THIS
-      // model's own bounding box, so a badly-exported asset (e.g. centimeters
-      // misread as meters) doesn't appear absurdly huge/tiny once placed in a
-      // real-world AR session. This must stay scoped to AR: it is applied in
-      // `handleArStatus` only while an AR session is actually presenting, and
-      // reverted the moment it ends, so the ordinary 3D viewer always shows
-      // the model at its real, unmodified scale — every variant is then made
-      // to look visually consistent purely through camera framing (below),
-      // never by resizing the geometry.
-      try {
-        const d = pmv.getDimensions?.();
-        if (d && d.x && d.y && d.z) {
-          const maxDim = Math.max(d.x, d.y, d.z);
-          // Standard mobile screen AR viewing limit: model should fit within ~0.65m (65cm)
-          if (maxDim > 0.75) {
-            const s = (0.65 / maxDim).toFixed(4);
-            arAutoScaleRef.current = `${s} ${s} ${s}`;
-          } else if (maxDim < 0.05 && maxDim > 0) {
-            const s = (0.45 / maxDim).toFixed(4);
-            arAutoScaleRef.current = `${s} ${s} ${s}`;
-          } else {
-            arAutoScaleRef.current = '1 1 1';
-          }
-        } else {
-          arAutoScaleRef.current = '1 1 1';
-        }
-      } catch (err) {
-        console.warn('AR model scale calculation:', err);
-        arAutoScaleRef.current = '1 1 1';
-      }
-      // Guard against a lingering AR-time scale from a previous session/variant —
-      // the normal 3D viewer must always render the model at its real scale.
-      // (`handleArStatus` re-applies the AR-only correction the moment an AR
-      // session actually starts presenting, so this is safe even if a reload
-      // races with AR activation.)
       pmv.setAttribute('scale', '1 1 1');
 
       // Auto center camera target on fixed pivot point of the imported model/variant
@@ -1686,19 +1623,11 @@ export const PublishedModelPage: React.FC = () => {
         exitArToViewer();
       }
       if (active && pmvRef.current) {
-        // Apply the AR-only unit-correction scale now that a real-world AR
-        // session is actually presenting. This never touches the normal 3D
-        // viewer, which always renders the model at its real, unscaled size.
-        pmvRef.current.setAttribute('scale', arAutoScaleRef.current);
         // Re-apply materials and variant color to the WebXR presentation scene
         applyPbrMaterialsToViewer(pmvRef.current, effectiveSettings.materials);
         if (activeVariantObj?.isColorSwatch && activeVariantObj?.hex) {
           applyVariantColor(pmvRef.current, activeVariantObj.hex);
         }
-      } else if (pmvRef.current) {
-        // AR session ended or failed to start — restore the model's real
-        // scale for the ordinary 3D viewer.
-        pmvRef.current.setAttribute('scale', '1 1 1');
       }
     };
 
@@ -2353,6 +2282,8 @@ export const PublishedModelPage: React.FC = () => {
   // is on, "Try it on" only when Virtual Try On is on. Both open camera AR.
   const showArEntry = !isHideAr && (viewerModes.arView || viewerModes.virtualTryOn);
   const arEntryLabel = viewerModes.arView ? 'View in your room' : 'Try it on';
+  // Shared for AR only: a computer gets the QR code straight away, not behind a button.
+  const showQrInPage = viewerModes.arView && !viewerModes.viewer3d && !browserHelp.isMobile;
 
   return (
     <div
@@ -2543,11 +2474,11 @@ export const PublishedModelPage: React.FC = () => {
           interaction-prompt="none"
           power-preference="high-performance"
           {...(showArEntry ? { ar: true } : {})}
-          ar-modes="webxr scene-viewer quick-look"
-          ar-scale="auto"
+          ar-modes="quick-look"
+          ar-scale="fixed"
           bounds="tight"
           scale="1 1 1"
-          ar-placement={activeConfig.ar?.placement?.toLowerCase() === 'wall' ? 'wall' : 'floor'}
+          ar-placement={arPlaceOf(activePubModel) === 'Wall' ? 'wall' : 'floor'}
           tone-mapping="neutral"
           environment-image={ibl?.on !== false && envPreset.img ? envPreset.img : 'neutral'}
           shadow-intensity={
@@ -2693,9 +2624,7 @@ export const PublishedModelPage: React.FC = () => {
                     {/* Optional Interactive CTA Button */}
                     {h.buttonText && (
                       <a
-                        href={h.buttonUrl || '#'}
-                        target={h.buttonUrl && h.buttonUrl.startsWith('http') ? '_blank' : '_self'}
-                        rel="noreferrer"
+                        {...hotspotLinkProps(h.buttonUrl)}
                         className="hs-card-btn"
                         style={{
                           display: 'block',
@@ -2712,7 +2641,7 @@ export const PublishedModelPage: React.FC = () => {
                           transition: 'opacity 0.15s ease',
                         }}
                         onClick={(e) => {
-                          if (!h.buttonUrl || h.buttonUrl === '#') {
+                          if (!safeLink(h.buttonUrl)) {
                             e.preventDefault();
                             showToast(`Feature: ${h.buttonText}`);
                           }
@@ -2869,7 +2798,15 @@ export const PublishedModelPage: React.FC = () => {
           )}
           {showArEntry && (
             <div className="pubp-ctas">
-              {viewerModes.arView && (
+              {showQrInPage && (
+                <div className="pubp-qr">
+                  <div className="pubp-qr__code">
+                    <QRCodeSVG value={projectArUrl} size={148} level="M" title="QR code for AR" />
+                  </div>
+                  <p className="pubp-qr__text">Scan with your phone to see it in your room.</p>
+                </div>
+              )}
+              {viewerModes.arView && !showQrInPage && (
                 <button type="button" className="pubp-cta" onClick={handleLaunchAR} disabled={modelLoadingStage !== 'ready'}>
                   <Box size={22} strokeWidth={1.75} aria-hidden="true" />
                   View in your room
@@ -3381,34 +3318,18 @@ export const PublishedModelPage: React.FC = () => {
             </button>
 
             <h2 id="pubp-sheet-title" className="pubp-sheet__title">
-              {arQuickClosed ? 'AR closed straight away' : arLaunchFailed ? "AR didn't open" : 'View in AR'}
+              View in AR
             </h2>
             <p className="pubp-sheet__text">
-              {arQuickClosed
-                ? 'The AR viewer closed before showing the model. Update Google Play Services for AR and try again.'
-                : arLaunchFailed
-                ? "The AR viewer didn't open. Install or update Google Play Services for AR and try again."
-                : browserHelp.isMobile
+              {browserHelp.isMobile
                 ? browserHelp.message
                 : 'To View in AR, Use Mobile to Scan QR code'}
             </p>
             {browserHelp.isMobile && (
               <div className="pubp-sheet__actions">
-                {arLaunchFailed && !arQuickClosed && !sceneViewerFile && (
-                  <button
-                    type="button"
-                    className="pubp-sheet__btn pubp-sheet__btn--primary"
-                    onClick={() => {
-                      setShowArModal(false);
-                      handleLaunchAR();
-                    }}
-                  >
-                    Try again
-                  </button>
-                )}
                 <button
                   type="button"
-                  className={`pubp-sheet__btn ${arLaunchFailed || arQuickClosed ? 'pubp-sheet__btn--secondary' : 'pubp-sheet__btn--primary'}`}
+                  className="pubp-sheet__btn pubp-sheet__btn--primary"
                   onClick={async () => {
                     await copyToClipboard(projectArUrl);
                     setCopiedArLink(true);

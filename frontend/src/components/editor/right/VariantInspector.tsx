@@ -318,7 +318,7 @@ export const VariantInspector: React.FC<VariantInspectorProps> = ({
           <PaletteIcon size={14} />
         </div>
         <div>
-          <h3>{v.label}</h3>
+          <h3>Color Variants</h3>
           <div className="t">Variant Settings</div>
         </div>
       </div>

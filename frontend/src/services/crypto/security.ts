@@ -1,34 +1,5 @@
 // Security & Cryptographic utility functions for Super Major
 
-export async function sha256(str: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(str);
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  // Synchronous fallback hash for environments without crypto.subtle
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash |= 0;
-  }
-  return 'sm_hash_' + Math.abs(hash).toString(16) + '_sec';
-}
-
-const SALT_PREFIX = 'sm_salt_2026_';
-
-export async function hashPassword(password: string): Promise<string> {
-  return await sha256(SALT_PREFIX + password);
-}
-
-export async function verifyPassword(password: string, expectedHash: string): Promise<boolean> {
-  const hash = await hashPassword(password);
-  return hash === expectedHash;
-}
-
 export function generateToken(prefix: string = 'tok'): string {
   const randomValues = new Uint8Array(16);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
@@ -44,13 +15,6 @@ export function generateToken(prefix: string = 'tok'): string {
   return `${prefix}_${hex}_${Date.now()}`;
 }
 
-export function generateOTP(length: number = 6): string {
-  let otp = '';
-  for (let i = 0; i < length; i++) {
-    otp += Math.floor(Math.random() * 10).toString();
-  }
-  return otp;
-}
 
 export interface PasswordRulesBreakdown {
   hasMinLength: boolean;

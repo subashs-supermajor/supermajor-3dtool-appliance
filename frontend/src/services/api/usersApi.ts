@@ -1,7 +1,7 @@
 import { db } from '../db/database';
-import { hashPassword } from '../crypto/security';
 import { passwordPolicyError } from '../auth/passwordPolicy';
 import { User, SafeUser, UserStatus, RoleType } from '../../types/auth';
+import { DEFAULT_ROLE_ID, saveLocalProfile, serverAccounts } from './serverAccounts';
 
 export interface UserFilters {
   search?: string;
@@ -14,12 +14,11 @@ export interface UserFilters {
   limit?: number;
 }
 
-/** Default permission set for each built-in role type. */
-const DEFAULT_ROLE_ID: Record<RoleType, string> = {
-  SUPER_ADMIN: 'role_super_admin',
-  ADMIN: 'role_admin',
-  USER: 'role_user',
-};
+/** The account's id on the server, where sign-in and roles are decided. */
+function serverIdOf(user: User): string {
+  if (!user.serverId) throw new Error(`${user.email} is an example user without an account on the server.`);
+  return user.serverId;
+}
 
 /** True when both users belong to the same workspace (organization). */
 export function sameOrganization(
@@ -81,7 +80,14 @@ export const usersApi = {
     totalPages: number;
   }> {
     this.checkPermission(caller, 'view');
-    let users = db.getUsers();
+    // Only people who can really sign in are listed.
+    const accounts = await serverAccounts.list();
+    // An Admin gets only the people they added, who share the Admin's workspace.
+    const workspace =
+      caller.roleType === 'SUPER_ADMIN'
+        ? {}
+        : { organizationId: caller.organizationId, organizationName: caller.organizationName };
+    let users = accounts.map((account) => saveLocalProfile(account, workspace));
 
     // Scoped restriction: Admins cannot see Super Admins unless Super Admin themselves
     if (caller.roleType !== 'SUPER_ADMIN') {
@@ -134,8 +140,7 @@ export const usersApi = {
     const totalPages = Math.ceil(total / limit) || 1;
     const paginated = users.slice((page - 1) * limit, page * limit);
 
-    const safeUsers = paginated.map(({ passwordHash: _, plainPassword: __, ...u }) => u);
-    return { users: safeUsers, total, page, totalPages };
+    return { users: paginated, total, page, totalPages };
   },
 
   async createUser(caller: SafeUser, data: {
@@ -165,45 +170,25 @@ export const usersApi = {
     const policyError = passwordPolicyError(data.password);
     if (policyError) throw new Error(policyError);
 
-    const existing = db.getUserByEmail(data.email);
-    if (existing) {
-      throw new Error('A user with this email address already exists.');
-    }
-
-    const passwordHash = await hashPassword(data.password);
-    const userId = 'usr_' + Date.now();
-
-    // Generate unique sanitized username derived from email prefix
-    const baseUsername = data.email.split('@')[0].toLowerCase().replace(/[^a-z0-9-]/g, '') || 'user';
-    let uniqueUsername = baseUsername;
-    let uCounter = 2;
-    while (db.getUserByUsername(uniqueUsername)) {
-      uniqueUsername = `${baseUsername}-${uCounter}`;
-      uCounter++;
-    }
+    const account = await serverAccounts.create({
+      email: data.email,
+      password: data.password,
+      role: role.roleType,
+      firstName: data.firstName,
+      lastName: data.lastName,
+    });
 
     const newUser: User = {
-      id: userId,
+      ...saveLocalProfile(account),
       firstName: data.firstName.trim(),
       lastName: data.lastName.trim(),
-      email: data.email.trim().toLowerCase(),
-      username: uniqueUsername,
       phone: data.phone?.trim(),
-      passwordHash,
       roleId: role.roleId,
-      roleType: role.roleType,
       organizationId: org.organizationId,
       organizationName: org.organizationName || caller.organizationName,
       jobTitle: data.jobTitle || '',
       country: data.country || 'United States',
-      status: data.status || 'ACTIVE',
-      emailVerified: true,
-      mfaEnabled: false,
-      failedLoginAttempts: 0,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
     };
-
     db.saveUser(newUser);
 
     db.logEvent({
@@ -219,11 +204,7 @@ export const usersApi = {
       details: `Created new user ${newUser.email} with role ${newUser.roleType}.`,
     });
 
-    const { passwordHash: _, ...safeUser } = newUser;
-    if (caller.roleType !== 'SUPER_ADMIN') {
-      delete (safeUser as any).plainPassword;
-    }
-    return safeUser;
+    return newUser;
   },
 
   async updateUser(caller: SafeUser, userId: string, data: Partial<User>): Promise<SafeUser> {
@@ -258,10 +239,14 @@ export const usersApi = {
       ...target,
       ...changes,
       id: target.id,
-      passwordHash: target.passwordHash, // prevent direct password overwrite here
       updatedAt: new Date().toISOString(),
     };
 
+    await serverAccounts.update(serverIdOf(target), {
+      firstName: updatedUser.firstName,
+      lastName: updatedUser.lastName,
+      ...(updatedUser.roleType !== target.roleType ? { role: updatedUser.roleType } : {}),
+    });
     db.saveUser(updatedUser);
 
     db.logEvent({
@@ -277,11 +262,7 @@ export const usersApi = {
       details: `Updated details for ${target.email}.`,
     });
 
-    const { passwordHash: _, ...safeUser } = updatedUser;
-    if (caller.roleType !== 'SUPER_ADMIN') {
-      delete (safeUser as any).plainPassword;
-    }
-    return safeUser;
+    return updatedUser;
   },
 
   async setUserStatus(caller: SafeUser, userId: string, status: UserStatus): Promise<SafeUser> {
@@ -297,6 +278,7 @@ export const usersApi = {
       throw new Error('Cannot change status of your own active account.');
     }
 
+    await serverAccounts.update(serverIdOf(target), { disabled: status !== 'ACTIVE' });
     target.status = status;
     if (status === 'ACTIVE') {
       target.failedLoginAttempts = 0;
@@ -321,11 +303,7 @@ export const usersApi = {
       details: `Changed status of ${target.email} to ${status}.`,
     });
 
-    const { passwordHash: _, ...safeUser } = target;
-    if (caller.roleType !== 'SUPER_ADMIN') {
-      delete (safeUser as any).plainPassword;
-    }
-    return safeUser;
+    return target;
   },
 
   async resetUserPassword(caller: SafeUser, userId: string, newPass: string): Promise<void> {
@@ -339,8 +317,7 @@ export const usersApi = {
     const policyError = passwordPolicyError(newPass);
     if (policyError) throw new Error(policyError);
 
-    target.passwordHash = await hashPassword(newPass);
-    delete target.plainPassword;
+    await serverAccounts.update(serverIdOf(target), { password: newPass });
     target.failedLoginAttempts = 0;
     target.lockedUntil = null;
     db.saveUser(target);
@@ -373,6 +350,7 @@ export const usersApi = {
       throw new Error('Cannot delete your own active account.');
     }
 
+    await serverAccounts.remove(serverIdOf(target));
     db.deleteUser(userId);
     db.revokeAllUserSessions(userId);
 

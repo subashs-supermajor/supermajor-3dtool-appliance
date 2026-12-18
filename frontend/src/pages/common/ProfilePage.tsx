@@ -542,6 +542,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ embedded = false }) =>
                 <PasswordInput
                   label="New Password"
                   placeholder="Enter a new strong password"
+                  autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                 />
@@ -552,6 +553,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ embedded = false }) =>
                 <PasswordInput
                   label="Confirm New Password"
                   placeholder="Repeat new password"
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                 />

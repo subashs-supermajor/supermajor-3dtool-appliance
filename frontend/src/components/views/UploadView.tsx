@@ -5,10 +5,12 @@ import { uploadTooLargeMessage } from '../../utils/uploadLimit';
 import { useAuth } from '../../context/AuthContext';
 import { ValidationRuleResult } from '../../types';
 import { saveModelFile, registerLiveBlob } from '../../services/db/modelStorage';
-import { saveAssetMetadata, getAwsConfig } from '../../services/s3Service';
+import { getAwsConfig } from '../../services/aws/awsConfig';
+import { saveAssetMetadata } from '../../services/aws/localRecords';
 import { convertGltfPbrIfNeeded } from '../../utils/gltfPbrConverter';
 import { inferCategoryFromModelName } from '../../utils/sceneDefaults';
-import { SAMPLE_MODELS, SampleModelId, sampleModelFile, sampleThumbnails, isSampleFile } from '../../utils/sampleModels';
+import { RecentModels } from '../common/RecentModels';
+import { addRecentModel } from '../../utils/recentModels';
 
 interface UploadViewProps {
   targetProjectId?: string | null;
@@ -37,18 +39,6 @@ export const UploadView: React.FC<UploadViewProps> = ({
   const [pending, setPending] = useState<PendingModel | null>(null);
   const [pendingFile, setPendingFile] = useState<File | Blob | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [loadingSample, setLoadingSample] = useState<SampleModelId | null>(null);
-  const [sampleThumbs, setSampleThumbs] = useState<Map<SampleModelId, string>>(() => new Map());
-
-  useEffect(() => {
-    if (pending || sampleThumbs.size >= SAMPLE_MODELS.length) return;
-    let alive = true;
-    sampleThumbnails().then((m) => alive && setSampleThumbs(new Map(m)));
-    return () => {
-      alive = false;
-    };
-  }, [pending, sampleThumbs.size]);
-
   const handleFile = async (file: File) => {
     if (!/\.(glb|gltf)$/i.test(file.name)) {
       const projectColor = activeProject?.tint
@@ -57,12 +47,10 @@ export const UploadView: React.FC<UploadViewProps> = ({
       showUnsupportedModal(file.name, projectColor);
       return;
     }
-    if (!isSampleFile(file)) {
-      const tooLarge = uploadTooLargeMessage(file, uploadLimitMb);
-      if (tooLarge) {
-        showToast(tooLarge);
-        return;
-      }
+    const tooLarge = uploadTooLargeMessage(file, uploadLimitMb);
+    if (tooLarge) {
+      showToast(tooLarge);
+      return;
     }
     const name = file.name.replace(/\.(glb|gltf)$/i, '');
     const mb = file.size / (1024 * 1024);
@@ -191,6 +179,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
     registerLiveBlob(newId, pending.src);
     if (pendingFile) {
       saveModelFile(newId, pendingFile);
+      addRecentModel(currentUser?.id || currentUser?.email || 'guest', pendingFile, `${pending.name}.glb`);
     }
 
     // console.groupCollapsed(`%c[UploadView] 📥 New 3D Model Added: ${pending.name}`, 'color: #3b82f6; font-weight: bold;');
@@ -199,7 +188,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
     // console.log('%c[Upload] Category:', 'color: #3b82f6;', pending.cat);
     // console.log('%c[Upload] Local Blob URL:', 'color: #10b981;', pending.src);
 
-    // Asynchronously record asset in DynamoDB experience-assets
+    // Note the upload in this browser's records
     try {
       const awsCfg = getAwsConfig();
       const assetId = `asset_${newId}_${Date.now().toString(36)}`;
@@ -228,9 +217,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
           tris: Math.round((pending.mb * 1048576) / 34),
           category: pending.cat,
         },
-      }).then(() => {
-        // console.log('%c[Upload -> DynamoDB] ✅ Metadata registered in AWS DynamoDB', 'color: #10b981;');
-      }).catch((e) => console.warn('[Upload -> DynamoDB] Metadata sync info:', e));
+      });
     } catch {}
     console.groupEnd();
 
@@ -307,39 +294,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
             <span className="btn btn-pri se-btn">Browse</span>
           </div>
 
-          <div className="se-samples" aria-label="Sample models">
-            <div className="se-samples-label">( OR )</div>
-            <div className="se-samples-label">Try a Sample Models</div>
-            <div className="se-samples-row">
-              {SAMPLE_MODELS.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`se-sample ${loadingSample === s.id ? 'is-loading' : ''}`}
-                  disabled={!!loadingSample}
-                  title={`Load the ${s.name} sample`}
-                  onClick={async (e) => {
-                    e.stopPropagation();
-                    if (loadingSample) return;
-                    setLoadingSample(s.id);
-                    try {
-                      await handleFile(await sampleModelFile(s.id));
-                    } catch (err) {
-                      console.error('Sample model failed:', err);
-                      showToast('Could not load the sample');
-                    } finally {
-                      setLoadingSample(null);
-                    }
-                  }}
-                >
-                  <span className="se-sample-img">
-                    {sampleThumbs.get(s.id) ? <img src={sampleThumbs.get(s.id)} alt="" draggable={false} /> : <BoxIcon size={22} />}
-                  </span>
-                  <span className="se-sample-name">{loadingSample === s.id ? 'Loading…' : s.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <RecentModels onPick={handleFile} />
         </div>
 
         <input
