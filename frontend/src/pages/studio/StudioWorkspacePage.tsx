@@ -78,6 +78,7 @@ import { ScreenshotInspector } from '../../components/editor/right/ScreenshotIns
 import { VideoExportInspector } from '../../components/editor/right/VideoExportInspector';
 import { snapAspect, videoAspect, type SnapFormat, type SnapRatio, type VideoFormat, type VideoRatio } from '../../utils/exportSizes';
 import type { GeometryStats } from '../../utils/meshStats';
+import { linkViewModes } from '../../utils/viewModes';
 import { VersionHistoryInspector } from '../../components/editor/right/VersionHistoryInspector';
 import { BottomTimeline } from '../../components/editor/tools/BottomTimeline';
 import { VideoExportModal } from '../../components/editor/tools/VideoExportModal';
@@ -102,6 +103,17 @@ import { uploadTooLargeMessage } from '../../utils/uploadLimit';
 import { restingCameraOrbit, restingCameraTarget } from '../../utils/explodeModel';
 import { Modal } from '../../components/common/Modal';
 import type { MaterialGroup } from '../../utils/materialGroups';
+
+/**
+ * The camera's orbit as saved with the scene. It keeps the real zoom distance:
+ * saving it as a fixed percentage made the view jump back to the default zoom
+ * whenever any setting (wireframe, X-ray...) changed.
+ */
+function liveOrbitString(mv: any, o: { theta: number; phi: number }): string {
+  const live = mv?.getCameraOrbit?.();
+  const radius = live && Number.isFinite(live.radius) && live.radius > 0 ? `${Number(live.radius.toFixed(4))}m` : '120%';
+  return `${((o.theta * 180) / Math.PI).toFixed(1)}deg ${((o.phi * 180) / Math.PI).toFixed(1)}deg ${radius}`;
+}
 
 type AppMode = 'shell' | 'editor';
 
@@ -1222,7 +1234,7 @@ export const StudioWorkspacePage: React.FC = () => {
         const t = restingCameraTarget(mv);
         const fov = typeof mv.getFieldOfView === 'function' ? mv.getFieldOfView() : undefined;
         if (o) {
-          const orbitStr = `${((o.theta * 180) / Math.PI).toFixed(1)}deg ${((o.phi * 180) / Math.PI).toFixed(1)}deg 120%`;
+          const orbitStr = liveOrbitString(mv, o);
           const targetStr = t && Number.isFinite(t.y) && t.y !== 0 ? `${t.x}m ${t.y}m ${t.z}m` : undefined;
           finalCfg = {
             ...finalCfg,
@@ -1420,7 +1432,7 @@ export const StudioWorkspacePage: React.FC = () => {
         const fov = typeof mv.getFieldOfView === 'function' ? mv.getFieldOfView() : undefined;
         if (o) {
           liveCamera = {
-            orbit: `${((o.theta * 180) / Math.PI).toFixed(1)}deg ${((o.phi * 180) / Math.PI).toFixed(1)}deg 120%`,
+            orbit: liveOrbitString(mv, o),
             target: t && Number.isFinite(t.y) && t.y !== 0 ? `${t.x}m ${t.y}m ${t.z}m` : undefined,
             fov: fov ? Math.round(fov) : undefined,
           };
@@ -1460,7 +1472,7 @@ export const StudioWorkspacePage: React.FC = () => {
       }));
 
       // Update ONLY the active variant within variants array
-      finalConfig = syncActiveVariantToConfig(updatedRaw, liveCamera);
+      finalConfig = syncActiveVariantToConfig(linkViewModes(currentCfg, updatedRaw), liveCamera);
     }
 
     updateModel(activeModelId, (prev) => ({

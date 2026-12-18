@@ -40,10 +40,37 @@ const isRenderOnlyMaterial = (material: any) =>
  * X-ray and wireframe on the Three.js scene. X-ray remembers each material's
  * own values the first time it turns on and puts them back when it turns off.
  */
+const XRAY_OPACITY = 0.35;
+const XRAY_FADE_MS = 380;
+
 function applyViewModesToThreeScene(pmv: any, isWireframe: boolean, isXRay: boolean) {
   try {
     const scene = getThreeScene(pmv);
     if (!scene || typeof scene.traverse !== 'function') return;
+
+    // X-ray eases in and out when it is switched, rather than jumping.
+    const changed = !!pmv.__smXrayApplied !== isXRay;
+    // Applied again while the same fade is still running (other settings changed):
+    // leave the fade alone and only keep the wireframe flag current.
+    if (!changed && pmv.__smXrayFade) {
+      scene.traverse((object: any) => {
+        if (!object.isMesh || isNonModelMesh(object)) return;
+        (Array.isArray(object.material) ? object.material : [object.material]).forEach((material: any) => {
+          if (!material || isRenderOnlyMaterial(material)) return;
+          material.wireframe = isWireframe;
+          material.needsUpdate = true;
+        });
+      });
+      return;
+    }
+    pmv.__smXrayApplied = isXRay;
+    if (pmv.__smXrayFade) {
+      cancelAnimationFrame(pmv.__smXrayFade.raf);
+      pmv.__smXrayFade.finish?.();
+      pmv.__smXrayFade = null;
+    }
+    pmv.__smXrayDeferred = [];
+    const fades: { material: any; from: number; to: number; done?: () => void }[] = [];
 
     scene.traverse((object: any) => {
       if (!object.isMesh || isNonModelMesh(object)) return;
@@ -70,8 +97,13 @@ function applyViewModesToThreeScene(pmv: any, isWireframe: boolean, isXRay: bool
             };
           }
           // X-Ray mode: intentional semi-transparency via opacity
+          const from = material.opacity;
           material.transparent = true;
-          material.opacity = 0.35;
+          if (changed && from > XRAY_OPACITY) {
+            fades.push({ material, from, to: XRAY_OPACITY });
+          } else {
+            material.opacity = XRAY_OPACITY;
+          }
           if ('transmission' in material) {
             material.transmission = 0;
           }
@@ -82,10 +114,24 @@ function applyViewModesToThreeScene(pmv: any, isWireframe: boolean, isXRay: bool
           material.depthTest = true;
         } else if (ud.__smBeforeXray) {
           const before = ud.__smBeforeXray;
-          material.transparent = before.transparent;
-          material.opacity = before.opacity;
-          material.depthWrite = before.depthWrite;
-          material.depthTest = before.depthTest;
+          const restore = () => {
+            material.transparent = before.transparent;
+            material.opacity = before.opacity;
+            material.depthWrite = before.depthWrite;
+            material.depthTest = before.depthTest;
+            material.needsUpdate = true;
+          };
+          // The viewer's own material reset may already have put opacity back, so
+          // the fade starts from the X-ray value either way.
+          if (changed && before.opacity > XRAY_OPACITY) {
+            // Stays see-through while it fades back, then goes back to how the file had it.
+            // (Resetting the viewer's own material may have switched transparency off.)
+            material.transparent = true;
+            material.opacity = XRAY_OPACITY;
+            fades.push({ material, from: XRAY_OPACITY, to: before.opacity, done: restore });
+          } else {
+            restore();
+          }
           if ('transmission' in material) material.transmission = before.transmission;
           if ('transmissionMap' in material) material.transmissionMap = before.transmissionMap;
           delete ud.__smBeforeXray;
@@ -95,6 +141,36 @@ function applyViewModesToThreeScene(pmv: any, isWireframe: boolean, isXRay: bool
         material.needsUpdate = true;
       });
     });
+
+    if (fades.length > 0) {
+      const t0 = performance.now();
+      const set = (k: number) => {
+        const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        fades.forEach((f) => { f.material.opacity = f.from + (f.to - f.from) * e; });
+        queueModelViewerRender(pmv);
+      };
+      const finish = () => {
+        fades.forEach((f) => {
+          f.material.opacity = f.to;
+          f.done?.();
+        });
+        const later: Array<() => void> = pmv.__smXrayDeferred || [];
+        pmv.__smXrayDeferred = [];
+        later.forEach((fn) => fn());
+        queueModelViewerRender(pmv);
+      };
+      const step = (now: number) => {
+        const k = Math.min(1, (now - t0) / XRAY_FADE_MS);
+        if (k < 1) {
+          set(k);
+          pmv.__smXrayFade.raf = requestAnimationFrame(step);
+        } else {
+          pmv.__smXrayFade = null;
+          finish();
+        }
+      };
+      pmv.__smXrayFade = { raf: requestAnimationFrame(step), finish };
+    }
   } catch (err) {
     console.warn('[materialApply] view mode error:', err);
   }
@@ -138,8 +214,11 @@ export function normalizeModelMaterials(
       if (isXRay) {
         mat.setAlphaMode?.('BLEND');
       } else if (beforeXray.has(idx)) {
-        mat.setAlphaMode?.(beforeXray.get(idx));
+        const original = beforeXray.get(idx);
         beforeXray.delete(idx);
+        // While X-ray is still fading out the material stays blended; it goes back after.
+        if (pmv.__smXrayFade && pmv.__smXrayDeferred) pmv.__smXrayDeferred.push(() => mat.setAlphaMode?.(original));
+        else mat.setAlphaMode?.(original);
       }
     } catch {}
   });

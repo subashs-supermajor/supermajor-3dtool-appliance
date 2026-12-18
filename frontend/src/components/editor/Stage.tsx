@@ -1196,6 +1196,48 @@ export const Stage: React.FC<StageProps> = ({
     return d ? `<path d="${d}" fill="none" ${attr}/>` : '';
   }, [project]);
 
+  // The contact shadow's strength; changes ease in rather than jumping.
+  const shadowIntensityValue = (() => {
+    if (!config.scene.shadow || config.lights.find((l) => l.type === 'shadow')?.on === false) return '0';
+    const env = ENVS.find((e) => e.id === config.scene.envId) || ENVS[0];
+    const baseIntensity = config.scene.shadowIntensity ?? 1.0;
+    const raw = env.sh ? env.sh * 0.72 * baseIntensity : 0.72 * baseIntensity;
+    return Math.min(Math.max(raw, 0), 2.0).toFixed(2);
+  })();
+  const shownShadowRef = useRef<number | null>(null);
+  const shadowRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    const mv = mvRef.current as any;
+    const target = parseFloat(shadowIntensityValue);
+    const from = shownShadowRef.current;
+    shownShadowRef.current = target;
+    if (shadowRafRef.current !== null) { cancelAnimationFrame(shadowRafRef.current); shadowRafRef.current = null; }
+    if (!mv || from === null || from === target || !Number.isFinite(from)) return;
+    // React has just set the new value; start again from the old one and ease across.
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / 400);
+      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      mv.setAttribute('shadow-intensity', (from + (target - from) * e).toFixed(3));
+      if (k < 1) shadowRafRef.current = requestAnimationFrame(step);
+      else shadowRafRef.current = null;
+    };
+    mv.setAttribute('shadow-intensity', from.toFixed(3));
+    shadowRafRef.current = requestAnimationFrame(step);
+  }, [shadowIntensityValue]);
+
+  // Wireframe swaps how every surface is drawn, which can't be blended, so the
+  // model eases in from a soft dip instead of snapping.
+  const prevWireframeRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const mv = mvRef.current as HTMLElement | null;
+    const now = !!config.scene.wireframe;
+    const before = prevWireframeRef.current;
+    prevWireframeRef.current = now;
+    if (!mv || before === null || before === now) return;
+    mv.animate?.([{ opacity: 0.3 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
+  }, [config.scene.wireframe]);
+
   const isModelImported = !!resolvedSrc;
   // The grid stays during pan: pan moves the camera, so model and grid stay put.
   // A floor look is a floor of its own, so the grid is not drawn over it.
@@ -1357,6 +1399,23 @@ export const Stage: React.FC<StageProps> = ({
   // 3D Ground Grid rendered directly in the Three.js scene with depthTest=true.
   // Positioned at the base of the product model so the model is always above the grid.
   const gridRetryRef = useRef(0);
+  const gridShownRef = useRef(false);
+  /** Eases a three.js material's opacity to `to`, repainting as it goes. */
+  const fadeGridMaterial = useCallback((mv: any, material: any, to: number, ms: number, done?: () => void) => {
+    if (!material) { done?.(); return; }
+    if (material.__smFade) cancelAnimationFrame(material.__smFade);
+    const from = material.opacity;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / ms);
+      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      material.opacity = from + (to - from) * e;
+      queueModelViewerRender(mv);
+      if (k < 1) material.__smFade = requestAnimationFrame(step);
+      else { material.__smFade = 0; done?.(); }
+    };
+    material.__smFade = requestAnimationFrame(step);
+  }, []);
   const updateSceneGridRef = useRef<(() => void) | null>(null);
   const updateSceneGrid = useCallback(() => {
     const mv = mvRef.current;
@@ -1375,15 +1434,26 @@ export const Stage: React.FC<StageProps> = ({
     if (!isGridVisible) {
       gridRef.current = null;
       gridReachRef.current = 0;
+      const wasShown = gridShownRef.current;
+      gridShownRef.current = false;
       if (existingGrid) {
-        if (existingGrid.parent) {
-          existingGrid.parent.remove(existingGrid);
+        const removeGrid = () => {
+          if (existingGrid.parent) {
+            existingGrid.parent.remove(existingGrid);
+          }
+          try {
+            existingGrid.geometry?.dispose?.();
+            existingGrid.material?.dispose?.();
+          } catch {}
+          queueModelViewerRender(mv);
+        };
+        // Fades out when the ground plane is switched off; goes at once otherwise.
+        if (wasShown && existingGrid.material && !existingGrid.material.__smLeaving) {
+          existingGrid.material.__smLeaving = true;
+          fadeGridMaterial(mv, existingGrid.material, 0, 300, removeGrid);
+        } else if (!existingGrid.material?.__smLeaving) {
+          removeGrid();
         }
-        try {
-          existingGrid.geometry?.dispose?.();
-          existingGrid.material?.dispose?.();
-        } catch {}
-        queueModelViewerRender(mv);
       }
       return;
     }
@@ -1497,6 +1567,14 @@ export const Stage: React.FC<StageProps> = ({
     });
 
     const grid = new THREE.LineSegments(geom, mat);
+    // Fades in when the ground plane is switched on; rebuilds of a visible grid don't flicker.
+    const fadeIn = !gridShownRef.current;
+    gridShownRef.current = true;
+    if (fadeIn) {
+      const targetOpacity = mat.opacity;
+      mat.opacity = 0;
+      fadeGridMaterial(mv, mat, targetOpacity, 350);
+    }
     grid.name = '__supermajor_3d_grid__';
     (grid as any).__supermajor_3d_grid__ = true;
     grid.userData.noHit = true;
@@ -1520,7 +1598,7 @@ export const Stage: React.FC<StageProps> = ({
     });
 
     queueModelViewerRender(mv);
-  }, [config.ar.dims, config.scene.groundOffset, config.scene.mode, isGridVisible, getModelSceneBounds]);
+  }, [config.ar.dims, config.scene.groundOffset, config.scene.mode, isGridVisible, getModelSceneBounds, fadeGridMaterial]);
 
   updateSceneGridRef.current = updateSceneGrid;
   useEffect(() => {
@@ -5553,13 +5631,7 @@ export const Stage: React.FC<StageProps> = ({
               ? 'Infinity Infinity Infinity'
               : orbitLimits.max
           }
-          shadow-intensity={(() => {
-            if (!config.scene.shadow || config.lights.find((l) => l.type === 'shadow')?.on === false) return '0';
-            const env = ENVS.find((e) => e.id === config.scene.envId) || ENVS[0];
-            const baseIntensity = config.scene.shadowIntensity ?? 1.0;
-            const raw = env.sh ? env.sh * 0.72 * baseIntensity : 0.72 * baseIntensity;
-            return Math.min(Math.max(raw, 0), 2.0).toFixed(2);
-          })()}
+          shadow-intensity={shadowIntensityValue}
           shadow-softness={Number((config.scene.softness ?? 0.9).toFixed(2)).toString()}
           tone-mapping="neutral"
           exposure={
